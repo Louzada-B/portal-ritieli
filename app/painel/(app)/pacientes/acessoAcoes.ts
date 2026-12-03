@@ -7,6 +7,10 @@ import { ehAdmin } from "../../../lib/sessao";
 import { responsaveisDe } from "../../../lib/pacientes";
 import { novaProvisoria } from "../../../lib/pacienteAuth";
 import { emailSenhaProvisoria } from "../../../lib/emails";
+import { ehTeste } from "../../../site";
+
+// Só no ambiente de teste (onde nenhum e-mail sai): a senha provisória aparece na tela.
+const senhaTeste = (senha: string) => ` [AMBIENTE DE TESTE] Senha provisória: ${senha}`;
 
 export type ResultadoAcesso = { erro?: string; ok?: string };
 
@@ -61,6 +65,7 @@ export async function criarAcesso(pacienteId: string, responsavelId: string | nu
   }
   const enviado = await emailSenhaProvisoria({ para: email, nome, senha: prov.senha, primeiraVez: true });
   ATUALIZAR();
+  if (ehTeste) return { ok: `Acesso criado para ${email}.${senhaTeste(prov.senha)}` };
   return enviado
     ? { ok: `Acesso criado. A senha provisória foi para ${email} e vale 24 horas.` }
     : { erro: "Acesso criado, mas o e-mail não saiu. Use “Reenviar senha provisória”." };
@@ -77,6 +82,7 @@ export async function reenviarSenha(acessoId: string): Promise<ResultadoAcesso> 
   if (error) return { erro: "Não deu para gerar a senha. Tente de novo." };
   const enviado = await emailSenhaProvisoria({ para: a.email as string, nome: a.nome as string, senha: prov.senha, primeiraVez: !a.senha_trocada_em });
   ATUALIZAR();
+  if (ehTeste) return { ok: `Nova senha provisória para ${a.email}.${senhaTeste(prov.senha)}` };
   return enviado ? { ok: `Nova senha provisória enviada para ${a.email}.` } : { erro: "O e-mail não saiu. Tente de novo." };
 }
 
