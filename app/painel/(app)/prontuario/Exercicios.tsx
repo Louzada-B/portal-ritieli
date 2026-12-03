@@ -1,5 +1,7 @@
 "use client";
 
+import EditorEvolucao from "./EditorEvolucao";
+import TextoRico, { type NoRico } from "../../../componentes/TextoRico";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { supabaseNavegador } from "../../../lib/supabase/navegador";
@@ -9,7 +11,7 @@ import { salvarParRecados } from "./acoes";
 import { criarExercicio, excluirExercicio, excluirAnexoExercicio, registrarAnexoExercicio, urlAnexoExercicio } from "./exercicioAcoes";
 
 export type ExItem = {
-  id: string; titulo: string; instrucoes: string; link: string; prazo: string | null; criadoEm: string; concluidoEm: string | null; recadoE2E: string;
+  id: string; titulo: string; instrucoes: string; instrucoesDoc: NoRico | null; link: string; prazo: string | null; criadoEm: string; concluidoEm: string | null; recadoE2E: string;
   anexos: { id: string; nome: string; tipo: string; tamanho: number }[];
 };
 
@@ -50,6 +52,8 @@ export default function Exercicios({ pacienteId, itens, ativo, par }: { paciente
   const [msg, setMsg] = useState<{ t: string; erro?: boolean } | null>(null);
   const [titulo, setTitulo] = useState("");
   const [instr, setInstr] = useState("");
+  const [instrDoc, setInstrDoc] = useState<NoRico | null>(null);
+  const [edKey, setEdKey] = useState(0);
   const [link, setLink] = useState("");
   const [prazo, setPrazo] = useState("");
   const [arqs, setArqs] = useState<File[]>([]);
@@ -79,13 +83,13 @@ export default function Exercicios({ pacienteId, itens, ativo, par }: { paciente
   });
   const maisEntrada = useRef<HTMLInputElement>(null);
 
-  const limpar = () => { setTitulo(""); setInstr(""); setLink(""); setPrazo(""); setArqs([]); setAberto(false); };
+  const limpar = () => { setTitulo(""); setInstr(""); setInstrDoc(null); setEdKey((k) => k + 1); setLink(""); setPrazo(""); setArqs([]); setAberto(false); };
 
   const salvar = () => iniciar(async () => {
     setMsg(null);
     const v = validar(arqs);
     if (v) return setMsg({ t: v, erro: true });
-    const r = await criarExercicio(pacienteId, { titulo, instrucoes: instr, link, prazo });
+    const r = await criarExercicio(pacienteId, { titulo, instrucoes: instr, instrucoesDoc: instrDoc, link, prazo });
     if (r.erro || !r.id) return setMsg({ t: r.erro || "Não deu para salvar.", erro: true });
     const e = await enviar(pacienteId, r.id, arqs);
     if (e) setMsg({ t: `O exercício foi criado, mas ${e} Abra-o abaixo e anexe de novo.`, erro: true });
@@ -126,7 +130,7 @@ export default function Exercicios({ pacienteId, itens, ativo, par }: { paciente
         <b style={{ fontSize: 15 }}>{x.titulo}</b>
         {x.concluidoEm ? <span className="pill p-ok">Feito em {dia(x.concluidoEm)}</span> : x.prazo ? <span className="pill p-av">Até {dia(x.prazo)}</span> : <span className="pill">Sem prazo</span>}
       </div>
-      <span style={{ fontSize: 14, color: "#5A3A41", whiteSpace: "pre-wrap" }}>{x.instrucoes}</span>
+      <TextoRico texto={x.instrucoes} doc={x.instrucoesDoc} style={{ fontSize: 14, color: "#5A3A41", margin: 0 }} />
       {x.link ? <a href={x.link} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 700, overflowWrap: "anywhere" }}>{x.link}</a> : null}
       {x.anexos.map((a, i) => (
         <div key={a.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 }}>
@@ -173,7 +177,7 @@ export default function Exercicios({ pacienteId, itens, ativo, par }: { paciente
         <div className="caixa rec" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <b style={{ fontSize: 16 }}>Novo exercício</b>
           <div className="fc"><label htmlFor={`ex-t-${pacienteId}`}>Título</label><input id={`ex-t-${pacienteId}`} type="text" maxLength={120} value={titulo} onChange={(e) => setTitulo(e.target.value)} /></div>
-          <div className="fc"><label htmlFor={`ex-i-${pacienteId}`}>Instruções</label><textarea id={`ex-i-${pacienteId}`} rows={5} maxLength={5000} value={instr} onChange={(e) => setInstr(e.target.value)} /></div>
+          <div className="fc"><span className="lb">Instruções</span><EditorEvolucao key={edKey} rotulo="Instruções do exercício" placeholder="O que fazer, como e quando…" aoMudar={(v) => { setInstr(v.texto); setInstrDoc(v.doc); }} /></div>
           <div className="fc"><label htmlFor={`ex-l-${pacienteId}`}>Link (opcional)</label><input id={`ex-l-${pacienteId}`} type="url" inputMode="url" placeholder="https://" value={link} onChange={(e) => setLink(e.target.value)} /></div>
           <div className="fc" style={{ maxWidth: 260 }}><label htmlFor={`ex-p-${pacienteId}`}>Prazo (opcional)</label><input id={`ex-p-${pacienteId}`} type="date" value={prazo} onChange={(e) => setPrazo(e.target.value)} /></div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

@@ -127,11 +127,11 @@ export const TAREFAS: Tarefa[] = [
     dica: "Na primeira vez você cria a senha e recebe uma chave de recuperação. Guarde as duas em lugar seguro.",
   },
   {
-    id: "exercicios", titulo: "Criar um exercício", resumo: "Instruções, link, anexos e recado da paciente.", busca: "tarefa casa anexo link prazo recado",
+    id: "exercicios", titulo: "Criar um exercício", resumo: "Instruções, link, anexos e recado da paciente.", busca: "tarefa casa anexo link prazo recado negrito cor formatação",
     passos: [
       "Abra o prontuário da pessoa e vá na aba Exercícios.",
       "Na primeira vez, use “Ativar recados protegidos”. Com isso os recados que a pessoa deixar ficam legíveis só para você.",
-      "Toque para criar, dê um título, escreva as instruções, coloque um link (opcional) e um prazo (opcional).",
+      "Toque para criar, dê um título, escreva as instruções, coloque um link (opcional) e um prazo (opcional). As instruções têm a mesma barra de formatação das evoluções, e a pessoa vê o texto formatado.",
       "Se quiser, anexe PDF, imagem ou áudio de até 10 MB cada. Não anexe documento clínico aqui: esses arquivos não têm proteção de ponta a ponta. Material clínico vai em Anexos do prontuário.",
       "A pessoa não recebe aviso: ela vê o exercício ao entrar na área dela.",
       "Quando ela marcar como feito, o recado aparece na mesma aba, depois de você abrir o prontuário.",

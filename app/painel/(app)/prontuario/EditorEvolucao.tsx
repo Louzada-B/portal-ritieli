@@ -6,11 +6,11 @@ import StarterKit from "@tiptap/starter-kit";
 import { TextStyle, Color } from "@tiptap/extension-text-style";
 import Highlight from "@tiptap/extension-highlight";
 import { Placeholder } from "@tiptap/extensions";
-import { CORES_EVOLUCAO, COR_REALCE, type NoRico } from "./TextoRico";
+import { CORES_EVOLUCAO, COR_REALCE, type NoRico } from "../../../componentes/TextoRico";
 
 // Editor da evolução: negrito, itálico, sublinhado, título, listas, realce e 5 cores.
 // Entrega o texto puro (para conferir se está vazio) e o documento formatado (que vai cifrado).
-export default function EditorEvolucao({ aoMudar, placeholder }: { aoMudar: (v: { texto: string; doc: NoRico | null }) => void; placeholder: string }) {
+export default function EditorEvolucao({ aoMudar, placeholder, rotulo = "Nova evolução", id }: { aoMudar: (v: { texto: string; doc: NoRico | null }) => void; placeholder: string; rotulo?: string; id?: string }) {
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
@@ -20,7 +20,7 @@ export default function EditorEvolucao({ aoMudar, placeholder }: { aoMudar: (v: 
       Highlight.configure({ multicolor: false }),
       Placeholder.configure({ placeholder }),
     ],
-    editorProps: { attributes: { class: "ed-area", "aria-label": "Nova evolução", "aria-multiline": "true", role: "textbox" } },
+    editorProps: { attributes: { class: "ed-area", "aria-label": rotulo, ...(id ? { id } : {}), "aria-multiline": "true", role: "textbox" } },
     onUpdate: ({ editor: e }) => {
       const texto = e.getText({ blockSeparator: "\n" }).trim();
       aoMudar({ texto, doc: texto ? (e.getJSON() as NoRico) : null });

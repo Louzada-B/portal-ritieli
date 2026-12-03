@@ -1,4 +1,4 @@
-// Texto formatado das evoluções: guardado como JSON do editor (dentro do conteúdo cifrado)
+// Texto formatado (evoluções do prontuário e instruções dos exercícios): guardado como JSON do editor (dentro do conteúdo cifrado)
 // e desenhado aqui elemento por elemento, sem HTML vindo do registro. Só passa o que está na lista:
 // parágrafo, título, listas, quebra de linha, negrito, itálico, sublinhado, realce e as cores da paleta.
 
@@ -45,8 +45,24 @@ function desenhar(nos: NoRico[] | undefined, pre: string): React.ReactNode[] {
   });
 }
 
-// Evolução antiga (texto puro) ou nova (com doc formatado).
-export default function TextoRico({ texto, doc }: { texto: string; doc?: NoRico | null }) {
-  if (!doc || doc.type !== "doc") return <p style={{ whiteSpace: "pre-wrap" }}>{texto}</p>;
-  return <div className="texto-rico">{desenhar(doc.content, "n")}</div>;
+// Texto que vai guardado como uma string só (ex.: instruções do exercício, cifradas no servidor):
+// formatado vira um pacote JSON; texto antigo continua texto puro.
+const MARCA = '{"rico":1,';
+export function empacotarRico(texto: string, doc: NoRico | null): string {
+  return doc ? JSON.stringify({ rico: 1, texto, doc }) : texto;
+}
+export function lerRico(s: string): { texto: string; doc: NoRico | null } {
+  if (s.startsWith(MARCA)) {
+    try {
+      const v = JSON.parse(s) as { texto?: unknown; doc?: NoRico };
+      if (typeof v.texto === "string" && v.doc?.type === "doc") return { texto: v.texto, doc: v.doc };
+    } catch { /* cai no texto puro */ }
+  }
+  return { texto: s, doc: null };
+}
+
+// Texto antigo (puro) ou novo (com doc formatado).
+export default function TextoRico({ texto, doc, style }: { texto: string; doc?: NoRico | null; style?: React.CSSProperties }) {
+  if (!doc || doc.type !== "doc") return <p style={{ whiteSpace: "pre-wrap", ...style }}>{texto}</p>;
+  return <div className="texto-rico" style={style}>{desenhar(doc.content, "n")}</div>;
 }

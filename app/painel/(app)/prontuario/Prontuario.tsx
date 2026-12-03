@@ -8,7 +8,7 @@ import { supabaseNavegador } from "../../../lib/supabase/navegador";
 import * as cofre from "./cofre";
 import Exercicios, { type ExItem } from "./Exercicios";
 import EditorEvolucao from "./EditorEvolucao";
-import TextoRico, { type NoRico } from "./TextoRico";
+import TextoRico, { type NoRico } from "../../../componentes/TextoRico";
 import { salvarChave, registrarAcesso, salvarEvolucao, salvarCorrecao, salvarSecao, registrarAnexo, excluirAnexo } from "./acoes";
 
 type Evo = { id: string; data: string; rotulo: string; cripto: string; reg: string; correcoes: { id: string; cripto: string; quando: string }[] };
@@ -451,7 +451,7 @@ export default function Prontuario(props: Props) {
           {props.exercicios.length ? props.exercicios.map((x) => (
             <div key={x.id} style={{ marginBottom: 12 }}>
               <p><b>{x.titulo}</b> · {x.concluidoEm ? `feito em ${new Date(x.concluidoEm).toLocaleDateString("pt-BR")}` : x.prazo ? `prazo ${x.prazo.split("-").reverse().join("/")}` : "em andamento"} · combinado em {new Date(x.criadoEm).toLocaleDateString("pt-BR")}</p>
-              <p style={{ whiteSpace: "pre-wrap" }}>{x.instrucoes}</p>
+              <TextoRico texto={x.instrucoes} doc={x.instrucoesDoc} />
               {x.link ? <p>Link: {x.link}</p> : null}
               {x.anexos.length ? <p>Anexos: {x.anexos.map((a) => a.nome).join(", ")}</p> : null}
               {x.recadoE2E ? <p style={{ whiteSpace: "pre-wrap" }}><i>Recado da paciente:</i> {recadosPdf[x.id] || "—"}</p> : null}

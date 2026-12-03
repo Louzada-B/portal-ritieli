@@ -1,12 +1,14 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decifrarOuVazio } from "./cripto";
+import { lerRico, type NoRico } from "../componentes/TextoRico";
 
 export type AnexoEx = { id: string; nome: string; tipo: string; tamanho: number };
 export type Exercicio = {
   id: string;
   titulo: string;
   instrucoes: string;
+  instrucoesDoc: NoRico | null; // formatação (negrito, cores…); null nos exercícios antigos
   link: string;
   prazo: string | null;
   criadoEm: string;
@@ -34,17 +36,21 @@ export async function exerciciosDoPaciente(sb: SupabaseClient, pacienteId: strin
   const { data: anx } = await sb.from("exercicio_anexos").select("id, exercicio_id, nome, tipo, tamanho").in("exercicio_id", linhas.map((l) => l.id)).order("criado_em");
   const porEx = new Map<string, AnexoEx[]>();
   for (const a of anx ?? []) porEx.set(a.exercicio_id as string, [...(porEx.get(a.exercicio_id as string) || []), { id: a.id as string, nome: a.nome as string, tipo: a.tipo as string, tamanho: a.tamanho as number }]);
-  return linhas.map((l) => ({
+  return linhas.map((l) => {
+    const ins = lerRico(decifrarOuVazio(l.instrucoes_cripto));
+    return {
     id: l.id,
     titulo: l.titulo,
-    instrucoes: decifrarOuVazio(l.instrucoes_cripto),
+    instrucoes: ins.texto,
+    instrucoesDoc: ins.doc,
     link: decifrarOuVazio(l.link_cripto),
     prazo: l.prazo,
     criadoEm: l.criado_em,
     concluidoEm: l.concluido_em,
     recadoE2E: l.recado_e2e ?? "",
     anexos: porEx.get(l.id) ?? [],
-  }));
+  };
+  });
 }
 
 // Link só vale se for http(s).

@@ -5,18 +5,23 @@ import { supabaseServidor } from "../../../lib/supabase/servidor";
 import { ehAdmin } from "../../../lib/sessao";
 import { cifrar, cifrarOuNulo } from "../../../lib/cripto";
 import { linkValido, MAX_ANEXO, TIPOS_ANEXO } from "../../../lib/exercicios";
+import { empacotarRico, type NoRico } from "../../../componentes/TextoRico";
 
 type Res = { erro?: string; ok?: string; id?: string; url?: string };
 const NEGADO: Res = { erro: "Sessão expirada. Entre de novo no painel." };
 const ATUALIZAR = () => { revalidatePath("/painel/prontuario/[id]", "page"); };
 
-export async function criarExercicio(pacienteId: string, d: { titulo: string; instrucoes: string; link: string; prazo: string }): Promise<Res> {
+export async function criarExercicio(pacienteId: string, d: { titulo: string; instrucoes: string; instrucoesDoc?: NoRico | null; link: string; prazo: string }): Promise<Res> {
   if (!(await ehAdmin())) return NEGADO;
   const titulo = d.titulo.trim();
   const instrucoes = d.instrucoes.trim();
   if (titulo.length < 2 || titulo.length > 120) return { erro: "Dê um título ao exercício (até 120 letras)." };
   if (instrucoes.length < 2) return { erro: "Escreva as instruções do exercício." };
   if (instrucoes.length > 5000) return { erro: "As instruções passaram de 5.000 letras." };
+  // Formatação: só aceita o documento do editor, com tamanho limitado (a exibição filtra o resto).
+  const doc = d.instrucoesDoc && typeof d.instrucoesDoc === "object" && d.instrucoesDoc.type === "doc" ? d.instrucoesDoc : null;
+  const guardado = empacotarRico(instrucoes, doc);
+  if (guardado.length > 60000) return { erro: "As instruções ficaram grandes demais. Tente com menos formatação." };
   const link = linkValido(d.link);
   if (link === null) return { erro: "Confira o link: precisa começar com https://." };
   if (d.prazo && !/^\d{4}-\d{2}-\d{2}$/.test(d.prazo)) return { erro: "Confira a data." };
@@ -25,7 +30,7 @@ export async function criarExercicio(pacienteId: string, d: { titulo: string; in
   if (!p) return { erro: "Paciente não encontrado." };
   if (p.status !== "ativo") return { erro: "O acompanhamento está encerrado." };
   if (p.origem === "clinica") return { erro: "Paciente de clínica parceira não tem área da paciente para receber exercícios." };
-  const { data, error } = await sb.from("exercicios").insert({ paciente_id: pacienteId, titulo, instrucoes_cripto: cifrar(instrucoes), link_cripto: cifrarOuNulo(link), prazo: d.prazo || null }).select("id").single();
+  const { data, error } = await sb.from("exercicios").insert({ paciente_id: pacienteId, titulo, instrucoes_cripto: cifrar(guardado), link_cripto: cifrarOuNulo(link), prazo: d.prazo || null }).select("id").single();
   if (error || !data) return { erro: "Não deu para salvar. Tente de novo." };
   ATUALIZAR();
   return { ok: "Exercício criado.", id: data.id as string };

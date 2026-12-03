@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import Casca from "../../Casca";
+import TextoRico from "../../../componentes/TextoRico";
 import FormExercicio from "../FormExercicio";
 import { exigirAcesso, ROTA } from "../../../lib/pacienteAuth";
 import { supabaseAdmin } from "../../../lib/supabase/admin";
@@ -28,7 +29,7 @@ export default async function Exercicio({ params, searchParams }: { params: Prom
       <p style={{ margin: "0 0 8px" }}><Link href={`${ROTA}/exercicios${sufixo}`} style={{ fontWeight: 700, fontSize: 14 }}>← Todos os exercícios</Link></p>
       <div className="pag-h"><h1>{x.titulo}</h1><p>{x.concluidoEm ? `Feito em ${dia(x.concluidoEm)}.` : x.prazo ? `Combinado até ${dia(x.prazo)}.` : "Sem prazo."}</p></div>
       <section className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <p style={{ margin: 0, whiteSpace: "pre-wrap", lineHeight: 1.6 }}>{x.instrucoes}</p>
+        <TextoRico texto={x.instrucoes} doc={x.instrucoesDoc} style={{ margin: 0, lineHeight: 1.6 }} />
         {x.link ? <a href={x.link} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700, overflowWrap: "anywhere" }}>Abrir o link do exercício</a> : null}
         {x.anexos.length ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
