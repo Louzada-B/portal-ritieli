@@ -6,7 +6,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { TextStyle, Color } from "@tiptap/extension-text-style";
 import Highlight from "@tiptap/extension-highlight";
 import { Placeholder } from "@tiptap/extensions";
-import { CORES_EVOLUCAO, COR_REALCE, type NoRico } from "../../../componentes/TextoRico";
+import { CORES_EVOLUCAO, COR_REALCE, normalizarCor, type NoRico } from "../../../componentes/TextoRico";
 
 // Editor da evolução: negrito, itálico, sublinhado, título, listas, realce e 5 cores.
 // Entrega o texto puro (para conferir se está vazio) e o documento formatado (que vai cifrado).
@@ -23,7 +23,9 @@ export default function EditorEvolucao({ aoMudar, placeholder, rotulo = "Nova ev
     editorProps: { attributes: { class: "ed-area", "aria-label": rotulo, ...(id ? { id } : {}), "aria-multiline": "true", role: "textbox" } },
     onUpdate: ({ editor: e }) => {
       const texto = e.getText({ blockSeparator: "\n" }).trim();
-      aoMudar({ texto, doc: texto ? (e.getJSON() as NoRico) : null });
+      // Cópia em JSON puro: os atributos do editor (como a cor) vêm em objetos sem protótipo,
+      // que se perdem ao passar para uma ação do servidor.
+      aoMudar({ texto, doc: texto ? (JSON.parse(JSON.stringify(e.getJSON())) as NoRico) : null });
     },
   });
 
@@ -38,7 +40,7 @@ export default function EditorEvolucao({ aoMudar, placeholder, rotulo = "Nova ev
   const st = editor ? {
     b: editor.isActive("bold"), i: editor.isActive("italic"), u: editor.isActive("underline"), h: editor.isActive("heading", { level: 3 }),
     ul: editor.isActive("bulletList"), ol: editor.isActive("orderedList"), mk: editor.isActive("highlight"),
-    cor: (editor.getAttributes("textStyle").color as string | undefined)?.toLowerCase() ?? "", vazio: editor.isEmpty,
+    cor: normalizarCor(editor.getAttributes("textStyle").color), vazio: editor.isEmpty,
   } : null;
 
   if (!editor) return <div className="ed"><div className="ed-area" style={{ color: "#8A7A7E" }}>Carregando o editor…</div></div>;

@@ -12,6 +12,17 @@ export const CORES_EVOLUCAO: { nome: string; cor: string }[] = [
 const PALETA = new Set(CORES_EVOLUCAO.map((c) => c.cor.toLowerCase()));
 export const COR_REALCE = "#FCEB9C";
 
+// O navegador às vezes devolve a cor como "rgb(31, 78, 140)" em vez de "#1F4E8C": normaliza para hex.
+export function normalizarCor(v: unknown): string {
+  if (typeof v !== "string") return "";
+  const s = v.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/.test(s)) return "#" + s.slice(1).split("").map((c) => c + c).join("");
+  const m = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$/);
+  if (m) return "#" + m.slice(1, 4).map((n) => Math.min(255, Number(n)).toString(16).padStart(2, "0")).join("");
+  return "";
+}
+
 export type NoRico = { type?: string; text?: string; attrs?: Record<string, unknown>; marks?: { type: string; attrs?: Record<string, unknown> }[]; content?: NoRico[] };
 
 function marcar(texto: string, marks: NoRico["marks"], k: string): React.ReactNode {
@@ -22,7 +33,7 @@ function marcar(texto: string, marks: NoRico["marks"], k: string): React.ReactNo
     else if (m.type === "underline") el = <u key={k}>{el}</u>;
     else if (m.type === "highlight") el = <mark key={k} style={{ background: COR_REALCE, color: "inherit", padding: "0 2px", borderRadius: 3 }}>{el}</mark>;
     else if (m.type === "textStyle") {
-      const cor = typeof m.attrs?.color === "string" ? m.attrs.color.toLowerCase() : "";
+      const cor = normalizarCor(m.attrs?.color);
       if (PALETA.has(cor)) el = <span key={k} style={{ color: cor }}>{el}</span>;
     }
   }
