@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Icone from "../../componentes/Icone";
 import { cpfMascarado, fone, reais, iniciais, fixoTexto, horariosResumo, waLink, DIAS_PLURAL } from "../../../lib/formato";
 import { criarPaciente, atualizarPaciente, linkFicha, marcarEnviado, verCpf, verPessoais, salvarPessoais, salvarCpf, adicionarResponsavel, definirFinanceiro, gerarSala, encerrarPaciente, reativarPaciente, excluirPaciente, acertarAgenda, liberarPagamento, adicionarHorario, mudarHorario, removerHorario, type DadosNovo } from "./acoes";
@@ -970,9 +970,29 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
   };
   const vis = useMemo(() => lista.filter((p) => passa(p, filtro) && (!busca || p.nome.toLowerCase().includes(busca.toLowerCase()))), [lista, filtro, busca]);
   const sel = selId ? lista.find((p) => p.id === selId) : undefined;
+  const aberta = !!(sel && detalhe);
+  const caixa = useRef<HTMLElement>(null);
+  // A ficha abre num pop-up sobre a lista (o endereço continua com ?id=, então "voltar" no navegador fecha).
+  const fechar = () => router.push("/painel/pacientes", { scroll: false });
+  useEffect(() => {
+    if (!aberta) return;
+    const antes = document.activeElement as HTMLElement | null;
+    const rolagem = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    caixa.current?.focus();
+    // Esc fecha, menos quando se está digitando num campo (para não perder o que foi escrito).
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest("input, textarea, select, [contenteditable='true']"))) return;
+      router.push("/painel/pacientes", { scroll: false });
+    };
+    window.addEventListener("keydown", tecla);
+    return () => { window.removeEventListener("keydown", tecla); document.body.style.overflow = rolagem; antes?.focus?.(); };
+  }, [aberta, selId, router]);
 
   return (
-    <div className={sel ? "ped-wrap m-vendo" : "ped-wrap"}>
+    <div className="pac-wrap">
       <div className="barra">
         <label className="busca"><Icone nome="busca" tam={18} /><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Buscar paciente</span><input type="search" placeholder="Buscar pelo nome" value={busca} onChange={(e) => setBusca(e.target.value)} /></label>
         <div className="filtros" role="group" aria-label="Filtrar pacientes">
@@ -981,8 +1001,7 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
         <button type="button" className="bt" onClick={() => setAbrirNovo(true)}><Icone nome="pacientes" tam={18} />Novo paciente</button>
       </div>
       {abrirNovo ? <NovoPaciente pedido={pedido} clinicas={clinicas} aoFechar={() => { setAbrirNovo(false); if (novo) router.push("/painel/pacientes"); }} /> : null}
-      <div className="ped">
-        <div className="ped-lista">
+      <div className="pac-grade">
           {vis.map((p) => (
             <Link key={p.id} href={`/painel/pacientes?id=${p.id}`} scroll={false} className={sel?.id === p.id ? "pi on" : "pi"}>
               <span className={p.tipo === "crianca" ? "av k" : "av"}>{iniciais(p.nome)}</span>
@@ -993,19 +1012,17 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
               </span>
             </Link>
           ))}
-          {!vis.length ? <div className="card" style={{ textAlign: "center", color: "#6B5A5E" }}><b style={{ display: "block", color: "#7A2335", fontSize: 17, marginBottom: 4 }}>{lista.length ? "Ninguém encontrado." : "Nenhum paciente ainda."}</b>{lista.length ? "Tente outro nome ou outro filtro." : "Cadastre pelo botão Novo paciente ou a partir de um pedido confirmado."}</div> : null}
-        </div>
-        {sel && detalhe ? (
-          <section className="card ped-det">
-            <Link href="/painel/pacientes" className="bt3 voltar-m" scroll={false}><Icone nome="voltar" tam={18} /> Todos os pacientes</Link>
+          {!vis.length ? <div className="card" style={{ textAlign: "center", color: "#6B5A5E", gridColumn: "1 / -1" }}><b style={{ display: "block", color: "#7A2335", fontSize: 17, marginBottom: 4 }}>{lista.length ? "Ninguém encontrado." : "Nenhum paciente ainda."}</b>{lista.length ? "Tente outro nome ou outro filtro." : "Cadastre pelo botão Novo paciente ou a partir de um pedido confirmado."}</div> : null}
+      </div>
+      {aberta && sel && detalhe ? (
+        <div className="modal-fundo">
+          <button type="button" className="modal-fora" aria-label="Fechar a ficha" tabIndex={-1} onClick={fechar} />
+          <section ref={caixa} tabIndex={-1} className="card modal-ficha" role="dialog" aria-modal="true" aria-label={`Ficha de ${sel.nome}`}>
+            <div className="modal-topo"><button type="button" className="modal-x" aria-label="Fechar" title="Fechar (Esc)" onClick={fechar}><Icone nome="fechar" tam={18} /></button></div>
             {cli(sel) ? <FichaClinica key={sel.id} p={sel} det={detalhe} clinicas={clinicas} /> : <Ficha key={sel.id} p={sel} det={detalhe} />}
           </section>
-        ) : (
-          <section className="card ped-det" style={{ color: "#6B5A5E", textAlign: "center", justifyContent: "center" }}>
-            {lista.length ? "Escolha um paciente na lista para ver a ficha." : "As fichas aparecem aqui."}
-          </section>
-        )}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
