@@ -972,9 +972,10 @@ function Sinal({ ic, dica, tom }: { ic: string; dica: string; tom?: "ur" | "ok" 
 export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroInicial, clinicas }: { lista: Item[]; selId: string | null; detalhe: Detalhe; novo: boolean; pedido: PedidoBase; filtroInicial: string; clinicas: string[] }) {
   const router = useRouter();
   const [busca, setBusca] = useState("");
-  const [filtro, setFiltro] = useState(filtroInicial);
+  // Sem filtro marcado, aparecem todos em acompanhamento; os filtros só recortam (e "Encerrados" mostra os de fora).
+  const [filtro, setFiltro] = useState(filtroInicial === "ativo" ? "" : filtroInicial);
   const [abrirNovo, setAbrirNovo] = useState(novo);
-  const FILTROS: [string, string][] = [["ativo", "Em acompanhamento"], ["particular", "Particulares"], ["clinica", "Clínica parceira"], ["cadastro", "Cadastro pendente"], ["crianca", "Crianças"], ["encerrado", "Encerrados"]];
+  const FILTROS: [string, string][] = [["particular", "Particulares"], ["clinica", "Clínica parceira"], ["cadastro", "Cadastro pendente"], ["crianca", "Crianças"], ["encerrado", "Encerrados"]];
   const cli = (p: Item) => p.origem === "clinica";
   const passa = (p: Item, f: string) => {
     if (f === "encerrado") return p.status === "encerrado";
@@ -1013,7 +1014,8 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
       <div className="barra">
         <label className="busca"><Icone nome="busca" tam={18} /><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Buscar paciente</span><input type="search" placeholder="Buscar pelo nome" value={busca} onChange={(e) => setBusca(e.target.value)} /></label>
         <div className="filtros" role="group" aria-label="Filtrar pacientes">
-          {FILTROS.map(([k, n]) => <button key={k} type="button" className={filtro === k ? "fi on" : "fi"} aria-pressed={filtro === k} onClick={() => setFiltro(k)}>{n} <b>{lista.filter((p) => passa(p, k)).length}</b></button>)}
+          {FILTROS.map(([k, n]) => <button key={k} type="button" className={filtro === k ? "fi on" : "fi"} aria-pressed={filtro === k} onClick={() => setFiltro(filtro === k ? "" : k)}>{n} <b>{lista.filter((p) => passa(p, k)).length}</b></button>)}
+          {filtro ? <button type="button" className="fi" onClick={() => setFiltro("")} aria-label="Limpar filtro e mostrar todos em acompanhamento"><Icone nome="fechar" tam={14} />Limpar</button> : null}
         </div>
         <button type="button" className="bt" onClick={() => setAbrirNovo(true)}><Icone nome="pacientes" tam={18} />Novo paciente</button>
       </div>
