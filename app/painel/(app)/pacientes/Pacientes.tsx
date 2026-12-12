@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import Icone from "../../componentes/Icone";
-import { cpfMascarado, fone, reais, iniciais, fixoTexto, horariosTexto, waLink, DIAS_PLURAL } from "../../../lib/formato";
+import { cpfMascarado, fone, reais, iniciais, fixoTexto, horariosResumo, waLink, DIAS_PLURAL } from "../../../lib/formato";
 import { criarPaciente, atualizarPaciente, linkFicha, marcarEnviado, verCpf, verPessoais, salvarPessoais, salvarCpf, adicionarResponsavel, definirFinanceiro, gerarSala, encerrarPaciente, reativarPaciente, excluirPaciente, acertarAgenda, liberarPagamento, adicionarHorario, mudarHorario, removerHorario, type DadosNovo } from "./acoes";
 import { criarAcesso, reenviarSenha, alternarAcesso } from "./acessoAcoes";
 import type { AcessoInfo } from "../../../lib/pacienteAcesso";
@@ -203,8 +203,8 @@ function BlocoHorarios({ p }: { p: Item }) {
             <span style={{ color: "#8A7A7E" }}>{h.desde > hoje ? `começa em ${dataCurta(h.desde)}` : h.desde > p.desde ? `desde ${dataCurta(h.desde)}` : "desde o início"}{h.ate ? ` · até ${dataCurta(h.ate)}` : ""}</span>
             {ativo && !modo ? (
               <span style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
-                <button type="button" className="mini2" onClick={() => abrir("mudar", h)}>Mudar horário</button>
-                <button type="button" className="mini2" onClick={() => abrir("remover", h)}>Remover</button>
+                <button type="button" className="ic-bt" aria-label={`Mudar ${fixoTexto(h.dia, h.hora).toLowerCase()}`} title="Mudar horário" onClick={() => abrir("mudar", h)}><Icone nome="escritos" tam={16} /></button>
+                <button type="button" className="ic-bt" aria-label={`Remover ${fixoTexto(h.dia, h.hora).toLowerCase()}`} title="Remover horário" onClick={() => abrir("remover", h)}><Icone nome="lixo" tam={16} /></button>
               </span>
             ) : null}
           </div>
@@ -687,7 +687,7 @@ function Ficha({ p, det }: { p: Item; det: NonNullable<Detalhe> }) {
           ) : null}
           <div className="dados">
             {inf ? <div className="dado"><span className="di"><Icone nome="crianca" tam={18} /></span><span><span className="l">Idade</span><b>{p.idade ? `${p.idade} anos` : "—"}</b></span></div> : null}
-            <div className="dado"><span className="di"><Icone nome="horarios" tam={18} /></span><span><span className="l">{p.horarios.filter((h) => h.desde <= hojeBR()).length > 1 ? "Horários fixos" : "Horário fixo"}</span><b>{horariosTexto(p.horarios.filter((h) => h.desde <= hojeBR()))}</b></span></div>
+            <div className="dado"><span className="di"><Icone nome="horarios" tam={18} /></span><span><span className="l">{p.horarios.length > 1 ? "Horários fixos" : "Horário fixo"}</span><b>{horariosResumo(p.horarios, hojeBR())}</b></span></div>
             <div className="dado"><span className="di"><Icone nome="calendario" tam={18} /></span><span><span className="l">Período</span><b>{`De ${diaBR(p.desde)} ${p.fim ? `até ${diaBR(p.fim)}` : "· sem data de fim"}`}</b></span></div>
             <div className="dado"><span className="di"><Icone nome="sessoes" tam={18} /></span><span><span className="l">Valor da sessão</span><b>{p.valor != null ? `${reais(p.valor)}${p.tipoValor === "social" ? " · social" : ""}` : "A definir"}</b></span></div>
             {!inf ? (
@@ -988,7 +988,7 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
               <span className={p.tipo === "crianca" ? "av k" : "av"}>{iniciais(p.nome)}</span>
               <span className="tx">
                 <span style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><b>{p.nome}</b><span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>{p.selo ? <span className={p.selo.cls}>{p.selo.t}</span> : null}{cli(p) ? <span className="pill p-cl">Clínica</span> : null}<span className={p.tipo === "crianca" ? "pill p-in" : "pill p-on"}>{p.tipo === "crianca" ? "Criança" : "Adulta"}</span></span></span>
-                <span className="q">{cli(p) ? p.clinica : horariosTexto(p.horarios.filter((h) => h.desde <= hojeBR()))}</span>
+                <span className="q">{cli(p) ? p.clinica : horariosResumo(p.horarios, hojeBR())}</span>
                 <span className="m">{cli(p) ? (p.status === "ativo" ? "Só prontuário · a clínica cuida do resto" : "Encerrado") : <>{p.status === "ativo" ? <span className={p.cad.cls}>{p.cad.etiqueta}</span> : "Encerrado"}{p.valor != null ? ` · ${reais(p.valor)}` : ""}</>}</span>
               </span>
             </Link>

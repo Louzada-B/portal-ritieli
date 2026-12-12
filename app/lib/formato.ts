@@ -67,3 +67,16 @@ export function horariosTexto(hs: { dia: number; hora: string }[]): string {
   }
   return ord.map((h) => fixoTexto(h.dia, h.hora)).join(" · ");
 }
+
+// Resumo de todos os horários que valem hoje ou ainda vão valer:
+// "Terças, 18:00 · quintas, 18:00 a partir de 19/12".
+export function horariosResumo(hs: { dia: number; hora: string; desde: string }[], hoje: string): string {
+  const ja = hs.filter((h) => h.desde <= hoje);
+  const depois = [...hs.filter((h) => h.desde > hoje)].sort((a, b) => a.desde.localeCompare(b.desde));
+  const partes = ja.length ? [horariosTexto(ja)] : [];
+  for (const h of depois) {
+    const t = `${fixoTexto(h.dia, h.hora)} a partir de ${h.desde.slice(8, 10)}/${h.desde.slice(5, 7)}`;
+    partes.push(partes.length ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+  }
+  return partes.length ? partes.join(" · ") : "A definir";
+}
