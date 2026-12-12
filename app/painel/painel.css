@@ -589,3 +589,14 @@
   .painel .modal-ficha .fi-abas{top:-20px;margin:0 -16px;padding:10px 16px}
   .painel .pac-grade{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Base do cartão do paciente: ícones sempre na mesma linha, valor à direita */
+.painel .pi .tx .pi-base{margin-top:auto;padding-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.painel .pac-grade .pi .tx{align-self:stretch}
+.painel .sinal{position:relative;width:32px;height:32px;border-radius:50%;border:1.5px solid #E2CCD0;background:#FFFFFF;color:#5A3A41;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box}
+.painel .sinal.s-ur{background:#FBE3E3;border-color:#F2C4C4;color:#9B2C2C}
+.painel .sinal.s-av{background:#FCF1DC;border-color:#F0D9A8;color:#8A5A10}
+.painel .sinal.s-ok{background:#E5F2E8;border-color:#BFDDC6;color:#2F6B3E}
+.painel .sinal.s-cl{background:#E6EEF2;border-color:#C9D9E3;color:#2D5068}
+.painel .sinal:hover::after{content:attr(data-dica);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#3A1F25;color:#FFFFFF;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;white-space:nowrap;z-index:5;pointer-events:none}
+.painel .pi .tx .pi-valor{margin-left:auto;font-size:13px;color:#8A7A7E;white-space:nowrap}

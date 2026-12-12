@@ -952,6 +952,23 @@ function ExcluirPaciente({ id, nome, temProntuario }: { id: string; nome: string
   );
 }
 
+// Ícones da base do cartão do paciente: o texto aparece ao passar o mouse (e é lido pelo leitor de tela).
+const SINAIS: Record<string, React.ReactNode> = {
+  adulta: <><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
+  crianca: <><circle cx="12" cy="7" r="3" /><path d="M7 21v-4a5 5 0 0 1 10 0v4" /><path d="M9 14l-3 2M15 14l3 2" /></>,
+  clinica: <><path d="M4 21V8l8-5 8 5v13" /><path d="M12 10v6M9 13h6" /><path d="M3 21h18" /></>,
+  dinheiro: <><rect x="3" y="6" width="18" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M7 9v.01M17 15v.01" /></>,
+  termo: <><path d="M6 3h9l3 3v15H6z" /><path d="M9 12h6M9 16h4" /></>,
+  ficha: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1" /><path d="M9 10h6M9 14h6M9 18h3" /></>,
+};
+function Sinal({ ic, dica, tom }: { ic: string; dica: string; tom?: "ur" | "ok" | "av" | "cl" }) {
+  return (
+    <span className={tom ? `sinal s-${tom}` : "sinal"} role="img" aria-label={dica} data-dica={dica}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{SINAIS[ic]}</svg>
+    </span>
+  );
+}
+
 export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroInicial, clinicas }: { lista: Item[]; selId: string | null; detalhe: Detalhe; novo: boolean; pedido: PedidoBase; filtroInicial: string; clinicas: string[] }) {
   const router = useRouter();
   const [busca, setBusca] = useState("");
@@ -1006,9 +1023,15 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
             <Link key={p.id} href={`/painel/pacientes?id=${p.id}`} scroll={false} className={sel?.id === p.id ? "pi on" : "pi"}>
               <span className={p.tipo === "crianca" ? "av k" : "av"}>{iniciais(p.nome)}</span>
               <span className="tx">
-                <span style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><b>{p.nome}</b><span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>{p.selo ? <span className={p.selo.cls}>{p.selo.t}</span> : null}{cli(p) ? <span className="pill p-cl">Clínica</span> : null}<span className={p.tipo === "crianca" ? "pill p-in" : "pill p-on"}>{p.tipo === "crianca" ? "Criança" : "Adulta"}</span></span></span>
+                <b>{p.nome}</b>
                 <span className="q">{cli(p) ? p.clinica : horariosResumo(p.horarios, hojeBR())}</span>
-                <span className="m">{cli(p) ? (p.status === "ativo" ? "Só prontuário · a clínica cuida do resto" : "Encerrado") : <>{p.status === "ativo" ? <span className={p.cad.cls}>{p.cad.etiqueta}</span> : "Encerrado"}{p.valor != null ? ` · ${reais(p.valor)}` : ""}</>}</span>
+                <span className="pi-base">
+                  {p.tipo === "crianca" ? <Sinal ic="crianca" dica="Criança ou adolescente" /> : <Sinal ic="adulta" dica="Adulta" />}
+                  {cli(p) ? <Sinal ic="clinica" dica="Clínica parceira" tom="cl" /> : null}
+                  {p.selo ? <Sinal ic="dinheiro" dica={p.selo.t} tom={p.selo.cls.includes("p-ur") ? "ur" : p.selo.cls.includes("p-ok") ? "ok" : "av"} /> : null}
+                  {!cli(p) && p.status === "ativo" && p.cad.pendente ? <Sinal ic={p.cad.etiqueta.includes("ficha") ? "ficha" : "termo"} dica={p.cad.etiqueta} tom={p.cad.cls.includes("p-ur") ? "ur" : "av"} /> : null}
+                  <span className="pi-valor">{p.status !== "ativo" ? "Encerrado" : cli(p) ? "Só prontuário" : p.valor != null ? reais(p.valor) : ""}</span>
+                </span>
               </span>
             </Link>
           ))}
