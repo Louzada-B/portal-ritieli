@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { deLocal, fmtQuando, fmtHora as fmtHoraCurta, local, minutos, DIAS_LONGOS, type DiaSemana, type Periodo } from "./agenda";
 import { ocupadosEntre } from "./google";
 import { PRAZO_HORAS } from "./dados";
+import { seriesDoPaciente } from "./horarios";
 
 // Nenhum conflito na agenda: antes de marcar qualquer coisa, confere sessões,
 // conversas iniciais, bloqueios e a agenda do Google da Ritieli.
@@ -11,7 +12,8 @@ export const DUR_SESSAO = 50;
 type Ignorar = {
   sessaoId?: string;
   pedidoId?: string;
-  pacienteId?: string; // sessões do próprio paciente (ao mudar o horário fixo)
+  pacienteId?: string; // eventos do Google do próprio paciente não contam
+  proprias?: (inicio: Date) => boolean; // sessões do próprio paciente que não contam (as do horário que está mudando)
   google?: (p: Periodo) => boolean; // períodos do Google que são da própria coisa sendo mudada
 };
 
@@ -57,11 +59,11 @@ export async function conflitoLote(sb: SupabaseClient, inicios: Date[], durMin: 
   // Eventos do Google que são do próprio paciente (a série semanal e as avulsas) não contam como conflito.
   const meus = new Set<string>();
   if (ign.pacienteId) {
-    const [{ data: pa }, { data: av }] = await Promise.all([
-      sb.from("pacientes").select("google_evento_id").eq("id", ign.pacienteId).maybeSingle(),
+    const [pa, { data: av }] = await Promise.all([
+      seriesDoPaciente(sb, ign.pacienteId),
       sb.from("sessoes").select("google_evento_id").eq("paciente_id", ign.pacienteId).not("google_evento_id", "is", null),
     ]);
-    if (pa?.google_evento_id) meus.add(pa.google_evento_id as string);
+    for (const x of pa) meus.add(x);
     for (const x of av ?? []) meus.add(x.google_evento_id as string);
   }
   const futuro = ts.some((t) => t + durMin * 60000 > Date.now());
@@ -70,7 +72,7 @@ export async function conflitoLote(sb: SupabaseClient, inicios: Date[], durMin: 
 
   for (const t0 of ts) {
     const t1 = t0 + durMin * 60000;
-    const s = (sess ?? []).find((x) => x.id !== ign.sessaoId && x.paciente_id !== ign.pacienteId && sobrepoe(t0, t1, new Date(x.inicio).getTime(), new Date(x.inicio).getTime() + DUR_SESSAO * 60000));
+    const s = (sess ?? []).find((x) => x.id !== ign.sessaoId && !(x.paciente_id === ign.pacienteId && ign.proprias?.(new Date(x.inicio))) && sobrepoe(t0, t1, new Date(x.inicio).getTime(), new Date(x.inicio).getTime() + DUR_SESSAO * 60000));
     if (s) return `Conflito de agenda: já existe a sessão de ${curto((s.pacientes as unknown as { nome: string } | null)?.nome || "outro paciente")} em ${fmtQuando(new Date(s.inicio))}.`;
     // No passado só importa não duplicar sessão; o resto vale para o que ainda vai acontecer.
     if (t1 < Date.now()) continue;
@@ -95,48 +97,54 @@ export async function conflitoLote(sb: SupabaseClient, inicios: Date[], durMin: 
 export const mesmoPeriodo = (a: Periodo, inicio: Date, durMin: number) =>
   Math.abs(a.inicio.getTime() - inicio.getTime()) < 60000 && Math.abs(a.fim.getTime() - (inicio.getTime() + durMin * 60000)) < 60000;
 
-// Horário fixo de um paciente: não pode bater com o de outro paciente no mesmo período,
-// nem com nada marcado nas próximas semanas.
+// Horário fixo (um dos horários semanais de um paciente): não pode bater com o de outro paciente
+// nem com outro horário do mesmo paciente no mesmo período, nem com nada marcado nas próximas semanas.
+// `ignorar` é o horário que está sendo trocado (as sessões dele não contam como conflito).
 export async function conflitoFixo(
   sb: SupabaseClient,
-  p: { id?: string; fixo_dia: number; fixo_hora: string; desde: string; fim: string | null; antigo?: { dia: number | null; hora: string | null } },
+  p: { pacienteId?: string; dia: number; hora: string; desde: string; ate: string | null; fimPaciente: string | null; ignorar?: { id: string; dia: number; hora: string } },
 ): Promise<string | null> {
-  const [h, m] = p.fixo_hora.split(":").map(Number);
+  const [h, m] = p.hora.split(":").map(Number);
   const ini = h * 60 + m;
   const hojeL = local(new Date());
   const hoje = `${hojeL.ano}-${String(hojeL.mes + 1).padStart(2, "0")}-${String(hojeL.dia).padStart(2, "0")}`;
+  const fimA = [p.ate, p.fimPaciente].filter((x): x is string => !!x).sort()[0] ?? "9999-12-31";
 
-  const { data: outros } = await sb.from("pacientes").select("id, nome, fixo_dia, fixo_hora, desde, fim, status").eq("fixo_dia", p.fixo_dia).not("fixo_hora", "is", null);
+  const { data: outros } = await sb.from("horarios_fixos").select("id, paciente_id, hora, desde, ate, pacientes(nome, status, fim, desde, retomado_em)").eq("dia", p.dia);
   for (const o of outros ?? []) {
-    if (o.id === p.id) continue;
-    if (o.status !== "ativo" && !(o.fim && o.fim >= hoje)) continue;
-    const [oh, om] = String(o.fixo_hora).split(":").map(Number);
+    if (p.ignorar && o.id === p.ignorar.id) continue;
+    const pac = o.pacientes as unknown as { nome: string; status: string; fim: string | null; desde: string; retomado_em: string | null } | null;
+    if (!pac) continue;
+    const mesmo = o.paciente_id === p.pacienteId;
+    if (!mesmo && pac.status !== "ativo" && !(pac.fim && pac.fim >= hoje)) continue;
+    const [oh, om] = String(o.hora).split(":").map(Number);
     const oIni = oh * 60 + om;
     if (!sobrepoe(ini, ini + DUR_SESSAO, oIni, oIni + DUR_SESSAO)) continue;
-    const fimA = p.fim || "9999-12-31";
-    const fimB = (o.fim as string | null) || "9999-12-31";
-    if (p.desde <= fimB && (o.desde as string) <= fimA) return `Conflito de agenda: ${curto(o.nome as string)} já tem horário fixo nesse dia e hora.`;
+    const iniB = mesmo ? (o.desde as string) : [o.desde as string, pac.desde, pac.retomado_em || ""].sort().pop()!;
+    const fimB = [o.ate as string | null, mesmo ? null : pac.fim].filter((x): x is string => !!x).sort()[0] ?? "9999-12-31";
+    if (fimB < hoje) continue; // horário que já acabou
+    if (p.desde <= fimB && iniB <= fimA) {
+      return mesmo ? "Esse dia e hora batem com outro horário fixo deste paciente." : `Conflito de agenda: ${curto(pac.nome)} já tem horário fixo nesse dia e hora.`;
+    }
   }
 
   // Próximas ocorrências (até 12 semanas ou o fim) contra o resto da agenda.
   const aPartir = p.desde > hoje ? p.desde : hoje;
   const [a, mm, dd] = aPartir.split("-").map(Number);
-  const antigoMin = p.antigo?.hora ? Number(p.antigo.hora.slice(0, 2)) * 60 + Number(p.antigo.hora.slice(3, 5)) : null;
-  // A série antiga do próprio paciente ainda aparece no Google: não conta como conflito.
-  const proprio = (x: Periodo) => {
-    if (p.antigo?.dia == null || antigoMin == null) return false;
-    const l = local(x.inicio);
-    return l.semana === p.antigo.dia && l.h * 60 + l.min === antigoMin && x.fim.getTime() - x.inicio.getTime() === DUR_SESSAO * 60000;
-  };
+  const ig = p.ignorar;
+  const igMin = ig ? Number(ig.hora.slice(0, 2)) * 60 + Number(ig.hora.slice(3, 5)) : null;
+  const doIgnorado = (d: Date) => { if (!ig || igMin == null) return false; const l = local(d); return l.semana === ig.dia && l.h * 60 + l.min === igMin; };
+  // A série do horário que está mudando ainda aparece no Google: não conta como conflito.
+  const proprio = (x: Periodo) => doIgnorado(x.inicio) && x.fim.getTime() - x.inicio.getTime() === DUR_SESSAO * 60000;
   const datas: Date[] = [];
   for (let i = 0; i < 120 && datas.length < 12; i++) {
     const d = deLocal(a, mm - 1, dd + i, h, m);
-    if (local(d).semana !== p.fixo_dia) continue;
+    if (local(d).semana !== p.dia) continue;
     const l = local(d);
     const dia = `${l.ano}-${String(l.mes + 1).padStart(2, "0")}-${String(l.dia).padStart(2, "0")}`;
-    if (p.fim && dia > p.fim) break;
+    if (dia > fimA) break;
     if (d.getTime() < Date.now()) continue;
     datas.push(d);
   }
-  return conflitoLote(sb, datas, DUR_SESSAO, { pacienteId: p.id, google: proprio }, true);
+  return conflitoLote(sb, datas, DUR_SESSAO, { pacienteId: p.pacienteId, proprias: doIgnorado, google: proprio }, true);
 }

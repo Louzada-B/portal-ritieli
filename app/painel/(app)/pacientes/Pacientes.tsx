@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import Icone from "../../componentes/Icone";
-import { cpfMascarado, fone, reais, iniciais, fixoTexto, waLink, DIAS_PLURAL } from "../../../lib/formato";
-import { criarPaciente, atualizarPaciente, linkFicha, marcarEnviado, verCpf, verPessoais, salvarPessoais, salvarCpf, adicionarResponsavel, definirFinanceiro, gerarSala, encerrarPaciente, reativarPaciente, excluirPaciente, acertarAgenda, liberarPagamento, type DadosNovo } from "./acoes";
+import { cpfMascarado, fone, reais, iniciais, fixoTexto, horariosTexto, waLink, DIAS_PLURAL } from "../../../lib/formato";
+import { criarPaciente, atualizarPaciente, linkFicha, marcarEnviado, verCpf, verPessoais, salvarPessoais, salvarCpf, adicionarResponsavel, definirFinanceiro, gerarSala, encerrarPaciente, reativarPaciente, excluirPaciente, acertarAgenda, liberarPagamento, adicionarHorario, mudarHorario, removerHorario, type DadosNovo } from "./acoes";
 import { criarAcesso, reenviarSenha, alternarAcesso } from "./acessoAcoes";
 import type { AcessoInfo } from "../../../lib/pacienteAcesso";
 import { enderecoCurto } from "../../../conteudo";
@@ -16,12 +16,14 @@ import type { OpcaoFixa } from "../../../lib/livres";
 type Item = {
   id: string; tipo: "adulta" | "crianca"; nome: string; idade: number | null; whatsapp: string | null; email: string | null;
   cpfFinal: string | null; temNascimento: boolean; temEmergencia: boolean; valor: number | null; tipoValor: "normal" | "social";
-  fixoDia: number | null; fixoHora: string | null; meet: string | null; status: "ativo" | "encerrado"; desde: string; fim: string | null; fichaEm: string | null;
+  horarios: HorarioItem[]; meet: string | null; status: "ativo" | "encerrado"; desde: string; fim: string | null; fichaEm: string | null;
   escola: string | null; cidade: string | null; lembretes: boolean;
   origem: "particular" | "clinica"; clinica: string | null; observacao: string | null;
   selo?: { t: string; cls: string } | null;
   cad: { ficha: string; termo: string; fichaTxt: string; termoTxt: string; etiqueta: string; cls: string; pendente: boolean };
 };
+type HorarioItem = { id: string; dia: number; hora: string; desde: string; ate: string | null };
+const MAX_HORARIOS_UI = 5;
 type LinhaSessao = { id: string; quando: string; status: "agendada" | "realizada" | "falta" | "cancelada"; pago: boolean; recibo: boolean };
 type ResumoSessoes = { realizadas: number; faltas: number; proximas: number; pagasFrente: number; pagasFrenteAte: string | null; devendo: number; devendoValor: number; credito: number; creditoValor: number; recibos: number };
 type FichaAba = "dados" | "ficha" | "sessoes" | "acesso" | "situacao";
@@ -92,15 +94,15 @@ function CamposPeriodo({ desde, fim, setDesde, setFim }: { desde: string; fim: s
   );
 }
 
-function CamposFixo({ dia, hora, setDia, setHora, pacienteId }: { dia: string; hora: string; setDia: (v: string) => void; setHora: (v: string) => void; pacienteId?: string }) {
+function CamposFixo({ dia, hora, setDia, setHora, pacienteId, ignorarHorarioId }: { dia: string; hora: string; setDia: (v: string) => void; setHora: (v: string) => void; pacienteId?: string; ignorarHorarioId?: string }) {
   const [opcoes, setOpcoes] = useState<OpcaoFixa[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [outro, setOutro] = useState(false);
   useEffect(() => {
     let vivo = true;
-    listarLivresFixo(pacienteId).then((r) => { if (!vivo) return; if ("erro" in r) setErro(r.erro); else setOpcoes(r.ok); }).catch(() => { if (vivo) setErro("Não deu para carregar os horários livres."); });
+    listarLivresFixo(pacienteId, ignorarHorarioId).then((r) => { if (!vivo) return; if ("erro" in r) setErro(r.erro); else setOpcoes(r.ok); }).catch(() => { if (vivo) setErro("Não deu para carregar os horários livres."); });
     return () => { vivo = false; };
-  }, [pacienteId]);
+  }, [pacienteId, ignorarHorarioId]);
   const atual = opcoes?.find((o) => String(o.dia) === dia) ?? null;
   const manual = (
     <div className="fc-g">
@@ -138,6 +140,80 @@ function CamposFixo({ dia, hora, setDia, setHora, pacienteId }: { dia: string; h
         </div>
       </div>
       <span style={{ fontSize: 13, color: "#8A7A7E" }}>Só aparecem dias e horários livres em todas as próximas 12 semanas. <button type="button" className="mini2" style={{ marginLeft: 4 }} onClick={() => setOutro(true)}>Outro dia ou horário</button></span>
+    </div>
+  );
+}
+
+// Horários fixos do paciente (até 5), cada um a partir de uma data. Adicionar, mudar e remover
+// passam pela mesma conferência de agenda do painel (nunca conflita).
+function BlocoHorarios({ p }: { p: Item }) {
+  const router = useRouter();
+  const [pend, iniciar] = useTransition();
+  const [msg, setMsg] = useState<{ t: string; erro?: boolean } | null>(null);
+  const [modo, setModo] = useState<null | { tipo: "add" | "mudar" | "remover"; id?: string }>(null);
+  const [f, setF] = useState({ dia: "", hora: "", desde: hojeBR() });
+  const ativo = p.status === "ativo";
+  const hoje = hojeBR();
+  const hs = [...p.horarios].sort((a, b) => ((a.dia + 6) % 7) - ((b.dia + 6) % 7) || a.hora.localeCompare(b.hora));
+  const abrir = (tipo: "add" | "mudar" | "remover", h?: HorarioItem) => { setModo({ tipo, id: h?.id }); setMsg(null); setF({ dia: "", hora: "", desde: [hoje, p.desde].sort().pop()! }); };
+  const fim = (r: { erro?: string; ok?: string }) => { setMsg(r.erro ? { t: r.erro, erro: true } : r.ok ? { t: r.ok } : null); if (r.ok) { setModo(null); router.refresh(); } };
+  const dataCurta = (iso: string) => iso.split("-").reverse().join("/");
+
+  const formulario = (h?: HorarioItem) => (
+    <div className="caixa rec" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {modo?.tipo === "remover" ? (
+        <>
+          <b style={{ fontSize: 15 }}>Remover {h ? fixoTexto(h.dia, h.hora).toLowerCase() : "horário"}</b>
+          <div className="fc" style={{ maxWidth: 260 }}><label htmlFor="hx-rem">Sai a partir de</label><input id="hx-rem" type="date" min={hoje} value={f.desde} onChange={(x) => setF({ ...f, desde: x.target.value })} /></div>
+          <span style={{ fontSize: 13, color: "#6B5A5E" }}>As sessões desse horário a partir da data saem da agenda. As já pagas viram crédito. As passadas ficam como estão.</span>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button type="button" className="bt" style={{ width: "auto" }} disabled={pend || !f.desde} onClick={() => iniciar(async () => fim(await removerHorario(h!.id, f.desde)))}>{pend ? "Removendo…" : "Remover horário"}</button>
+            <button type="button" className="bt3" onClick={() => setModo(null)}>Cancelar</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <b style={{ fontSize: 15 }}>{modo?.tipo === "mudar" && h ? `Mudar ${fixoTexto(h.dia, h.hora).toLowerCase()}` : "Adicionar horário fixo"}</b>
+          <CamposFixo pacienteId={p.id} ignorarHorarioId={modo?.tipo === "mudar" ? h?.id : undefined} dia={f.dia} hora={f.hora} setDia={(v) => setF((o) => ({ ...o, dia: v }))} setHora={(v) => setF((o) => ({ ...o, hora: v }))} />
+          <div className="fc" style={{ maxWidth: 260 }}><label htmlFor="hx-desde">A partir de</label><input id="hx-desde" type="date" min={[hoje, p.desde].sort().pop()} max={p.fim || undefined} value={f.desde} onChange={(x) => setF({ ...f, desde: x.target.value })} /></div>
+          {modo?.tipo === "mudar" ? <span style={{ fontSize: 13, color: "#6B5A5E" }}>O horário atual vale até a véspera, e o novo começa nessa data. As sessões futuras do horário atual saem (as já pagas viram crédito).</span> : null}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button type="button" className="bt" style={{ width: "auto" }} disabled={pend || f.dia === "" || !f.hora || !f.desde}
+              onClick={() => iniciar(async () => fim(modo?.tipo === "mudar" && h ? await mudarHorario(h.id, f) : await adicionarHorario(p.id, f)))}>
+              {pend ? "Conferindo a agenda…" : modo?.tipo === "mudar" ? "Mudar horário" : "Adicionar horário"}
+            </button>
+            <button type="button" className="bt3" onClick={() => setModo(null)}>Cancelar</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="resp" style={{ gap: 10 }}>
+      <span style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
+        <b style={{ fontSize: 15 }}>Horários fixos</b>
+        <span style={{ fontSize: 13, color: "#8A7A7E" }}>{hs.length} de {MAX_HORARIOS_UI} · mesmo valor por sessão</span>
+      </span>
+      <Aviso m={msg} />
+      {hs.length ? hs.map((h) => (
+        <div key={h.id} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 14 }}>
+            <b style={{ minWidth: 140 }}>{fixoTexto(h.dia, h.hora)}</b>
+            <span style={{ color: "#8A7A7E" }}>{h.desde > hoje ? `começa em ${dataCurta(h.desde)}` : h.desde > p.desde ? `desde ${dataCurta(h.desde)}` : "desde o início"}{h.ate ? ` · até ${dataCurta(h.ate)}` : ""}</span>
+            {ativo && !modo ? (
+              <span style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
+                <button type="button" className="mini2" onClick={() => abrir("mudar", h)}>Mudar horário</button>
+                <button type="button" className="mini2" onClick={() => abrir("remover", h)}>Remover</button>
+              </span>
+            ) : null}
+          </div>
+          {modo && modo.id === h.id ? formulario(h) : null}
+        </div>
+      )) : <span style={{ fontSize: 14, color: "#6B5A5E" }}>Nenhum horário fixo ainda.</span>}
+      {modo?.tipo === "add" ? formulario() : null}
+      {ativo && !modo && hs.length < MAX_HORARIOS_UI ? <button type="button" className="mini2" style={{ alignSelf: "flex-start" }} onClick={() => abrir("add")}>+ Adicionar horário</button> : null}
+      {ativo && hs.length >= MAX_HORARIOS_UI ? <span style={{ fontSize: 13, color: "#8A7A7E" }}>Máximo de {MAX_HORARIOS_UI} horários. Remova um para adicionar outro.</span> : null}
     </div>
   );
 }
@@ -526,7 +602,7 @@ function Ficha({ p, det }: { p: Item; det: NonNullable<Detalhe> }) {
   const [edP, setEdP] = useState<null | { nascimento: string; eNome: string; eTelefone: string }>(null);
   const [cpfNovo, setCpfNovo] = useState("");
   const [editando, setEditando] = useState(false);
-  const [e, setE] = useState({ nome: p.nome, idade: p.idade ? String(p.idade) : "", whatsapp: fone(p.whatsapp), email: p.email || "", valor: p.valor != null ? String(p.valor / 100).replace(".", ",") : "", tipoValor: p.tipoValor, fixoDia: p.fixoDia != null ? String(p.fixoDia) : "", fixoHora: p.fixoHora || "", desde: p.desde, fim: p.fim || "", lembretes: p.lembretes });
+  const [e, setE] = useState({ nome: p.nome, idade: p.idade ? String(p.idade) : "", whatsapp: fone(p.whatsapp), email: p.email || "", valor: p.valor != null ? String(p.valor / 100).replace(".", ",") : "", tipoValor: p.tipoValor, desde: p.desde, fim: p.fim || "", lembretes: p.lembretes });
   const [aba, setAba] = useState<FichaAba>("dados");
   const [encerrando, setEncerrando] = useState<string | null>(null);
   const [reat, setReat] = useState<{ data: string; dia: string; hora: string } | null>(null);
@@ -534,7 +610,8 @@ function Ficha({ p, det }: { p: Item; det: NonNullable<Detalhe> }) {
   const abrirReat = () => {
     const h = hojeBR();
     const depoisFim = p.fim ? new Date(Date.parse(p.fim + "T12:00:00Z") + 86400000).toISOString().slice(0, 10) : h;
-    setReat({ data: depoisFim > h ? depoisFim : h, dia: p.fixoDia != null ? String(p.fixoDia) : "", hora: p.fixoHora || "" });
+    const h0 = p.horarios[0];
+    setReat({ data: depoisFim > h ? depoisFim : h, dia: h0 ? String(h0.dia) : "", hora: h0?.hora || "" });
     setEncerrando(null);
   };
   const [novoResp, setNovoResp] = useState<null | { nome: string; parentesco: string; whatsapp: string; email: string; cpf: string; financeiro: boolean }>(null);
@@ -582,7 +659,7 @@ function Ficha({ p, det }: { p: Item; det: NonNullable<Detalhe> }) {
             <div className="fc"><label htmlFor="e-valor">Valor da sessão</label><div className="valor-in"><span>R$</span><input id="e-valor" inputMode="decimal" value={e.valor} onChange={(x) => setE({ ...e, valor: x.target.value })} /></div></div>
             <div className="fc"><label htmlFor="e-tv">Tipo de valor</label><select id="e-tv" value={e.tipoValor} onChange={(x) => setE({ ...e, tipoValor: x.target.value as "normal" | "social" })}><option value="normal">Valor normal</option><option value="social">Valor social</option></select></div>
           </div>
-          <CamposFixo pacienteId={p.id} dia={e.fixoDia} hora={e.fixoHora} setDia={(v) => setE({ ...e, fixoDia: v })} setHora={(v) => setE({ ...e, fixoHora: v })} />
+          <span style={{ fontSize: 13, color: "#6B5A5E" }}>Os horários fixos mudam na seção Horários fixos, fora da edição.</span>
           <label className="chk"><input type="checkbox" checked={e.lembretes} onChange={() => setE({ ...e, lembretes: !e.lembretes })} /><span>Enviar lembretes por e-mail (sessão, ficha, termo)</span></label>
           {p.status === "ativo" ? <CamposPeriodo desde={e.desde} fim={e.fim} setDesde={(v) => setE({ ...e, desde: v })} setFim={(v) => setE({ ...e, fim: v })} /> : null}
           {edP ? (
@@ -610,7 +687,7 @@ function Ficha({ p, det }: { p: Item; det: NonNullable<Detalhe> }) {
           ) : null}
           <div className="dados">
             {inf ? <div className="dado"><span className="di"><Icone nome="crianca" tam={18} /></span><span><span className="l">Idade</span><b>{p.idade ? `${p.idade} anos` : "—"}</b></span></div> : null}
-            <div className="dado"><span className="di"><Icone nome="horarios" tam={18} /></span><span><span className="l">Horário fixo</span><b>{fixoTexto(p.fixoDia, p.fixoHora)}</b></span></div>
+            <div className="dado"><span className="di"><Icone nome="horarios" tam={18} /></span><span><span className="l">{p.horarios.filter((h) => h.desde <= hojeBR()).length > 1 ? "Horários fixos" : "Horário fixo"}</span><b>{horariosTexto(p.horarios.filter((h) => h.desde <= hojeBR()))}</b></span></div>
             <div className="dado"><span className="di"><Icone nome="calendario" tam={18} /></span><span><span className="l">Período</span><b>{`De ${diaBR(p.desde)} ${p.fim ? `até ${diaBR(p.fim)}` : "· sem data de fim"}`}</b></span></div>
             <div className="dado"><span className="di"><Icone nome="sessoes" tam={18} /></span><span><span className="l">Valor da sessão</span><b>{p.valor != null ? `${reais(p.valor)}${p.tipoValor === "social" ? " · social" : ""}` : "A definir"}</b></span></div>
             {!inf ? (
@@ -623,6 +700,7 @@ function Ficha({ p, det }: { p: Item; det: NonNullable<Detalhe> }) {
             <div className="dado"><span className="di"><Icone nome="termos" tam={18} /></span><span><span className="l">Ficha de cadastro</span><b>{fichaTxt}</b></span></div>
             <div className="dado"><span className="di"><Icone nome="escudo" tam={18} /></span><span><span className="l">Termo de consentimento</span><b>{termoTxt}</b></span></div>
           </div>
+          <BlocoHorarios p={p} />
           <button type="button" className="mini2" style={{ alignSelf: "flex-start" }} disabled={pend} onClick={() => iniciar(async () => { const v = await verPessoais(p.id); const i = v.emergencia.lastIndexOf(" · "); setEdP({ nascimento: v.nascimento, eNome: i >= 0 ? v.emergencia.slice(0, i) : v.emergencia, eTelefone: i >= 0 ? v.emergencia.slice(i + 3) : "" }); setEditando(true); })}>Editar dados</button>
         </>
       )}
@@ -910,7 +988,7 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
               <span className={p.tipo === "crianca" ? "av k" : "av"}>{iniciais(p.nome)}</span>
               <span className="tx">
                 <span style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><b>{p.nome}</b><span style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>{p.selo ? <span className={p.selo.cls}>{p.selo.t}</span> : null}{cli(p) ? <span className="pill p-cl">Clínica</span> : null}<span className={p.tipo === "crianca" ? "pill p-in" : "pill p-on"}>{p.tipo === "crianca" ? "Criança" : "Adulta"}</span></span></span>
-                <span className="q">{cli(p) ? p.clinica : fixoTexto(p.fixoDia, p.fixoHora)}</span>
+                <span className="q">{cli(p) ? p.clinica : horariosTexto(p.horarios.filter((h) => h.desde <= hojeBR()))}</span>
                 <span className="m">{cli(p) ? (p.status === "ativo" ? "Só prontuário · a clínica cuida do resto" : "Encerrado") : <>{p.status === "ativo" ? <span className={p.cad.cls}>{p.cad.etiqueta}</span> : "Encerrado"}{p.valor != null ? ` · ${reais(p.valor)}` : ""}</>}</span>
               </span>
             </Link>

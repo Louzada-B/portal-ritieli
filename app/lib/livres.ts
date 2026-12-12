@@ -4,6 +4,7 @@ import { deLocal, local, minutos, DIAS, MESES, type DiaSemana, type Periodo } fr
 import { ocupadosEntre } from "./google";
 import { DUR_SESSAO } from "./conflitos";
 import { PRAZO_HORAS } from "./dados";
+import { horariosDe, atuais, seriesDoPaciente } from "./horarios";
 
 // Horários de sessão realmente livres: dentro da disponibilidade, fora de pausas e bloqueios, sem sessão,
 // conversa inicial nem compromisso na agenda do Google. Servem para a Ritieli escolher sem consultar a agenda.
@@ -27,11 +28,11 @@ async function carregar(sb: SupabaseClient, de: Date, ate: Date, pacienteId?: st
   if (g === null) throw new Error("A agenda do Google não respondeu. Tente de novo.");
   const meus = new Set<string>();
   if (pacienteId) {
-    const [{ data: pa }, { data: av }] = await Promise.all([
-      sb.from("pacientes").select("google_evento_id").eq("id", pacienteId).maybeSingle(),
+    const [pa, { data: av }] = await Promise.all([
+      seriesDoPaciente(sb, pacienteId),
       sb.from("sessoes").select("google_evento_id").eq("paciente_id", pacienteId).not("google_evento_id", "is", null),
     ]);
-    if (pa?.google_evento_id) meus.add(pa.google_evento_id as string);
+    for (const x of pa) meus.add(x);
     for (const x of av ?? []) meus.add(x.google_evento_id as string);
   }
   const durConversa = ((cfg?.duracao_conversa_min as number) ?? 15) * 60000;
@@ -96,13 +97,19 @@ export async function livresParaSessao(sb: SupabaseClient, o: { ignorarSessaoId?
   return saida;
 }
 
-// Horários livres para o horário FIXO semanal: precisa estar livre em todas as próximas 12 semanas.
-// Bloqueio pontual não impede (nesse dia a sessão simplesmente não acontece). A série do próprio paciente não conta.
-export async function livresParaFixo(sb: SupabaseClient, pacienteId?: string): Promise<OpcaoFixa[]> {
+// Horários livres para um horário FIXO semanal: precisa estar livre em todas as próximas 12 semanas.
+// Bloqueio pontual não impede (nesse dia a sessão simplesmente não acontece). As séries do próprio paciente
+// no Google não contam; as sessões e os outros horários dele contam, menos os do horário que está sendo trocado.
+export async function livresParaFixo(sb: SupabaseClient, pacienteId?: string, ignorarHorarioId?: string): Promise<OpcaoFixa[]> {
   const agora = new Date();
   const h = local(agora);
   const ate = deLocal(h.ano, h.mes, h.dia + 7 * 12 + 1);
   const c = await carregar(sb, agora, ate, pacienteId);
+  const hojeIso = `${h.ano}-${pad(h.mes + 1)}-${pad(h.dia)}`;
+  const meusHorarios = pacienteId ? atuais(await horariosDe(sb, pacienteId), hojeIso) : [];
+  const ignorado = meusHorarios.find((x) => x.id === ignorarHorarioId);
+  const outrosMeus = meusHorarios.filter((x) => x.id !== ignorarHorarioId);
+  const doIgnorado = (d: Date) => { if (!ignorado) return false; const l = local(d); return l.semana === ignorado.dia && `${pad(l.h)}:${pad(l.min)}` === ignorado.hora; };
   const saida: OpcaoFixa[] = [];
   for (const dia of [1, 2, 3, 4, 5, 6, 0]) {
     const horas: string[] = [];
@@ -116,11 +123,13 @@ export async function livresParaFixo(sb: SupabaseClient, pacienteId?: string): P
     const modelo = inicios(c.semana, datas[0].ano, datas[0].mes, datas[0].dia, dia);
     for (const t of modelo) {
       const lt = local(t);
+      const m0 = lt.h * 60 + lt.min;
+      if (outrosMeus.some((x) => x.dia === dia && sobrepoe(m0, m0 + DUR_SESSAO, minutos(x.hora), minutos(x.hora) + DUR_SESSAO))) continue;
       const livre = datas.every((d) => {
         const t0 = deLocal(d.ano, d.mes, d.dia, lt.h, lt.min).getTime();
         const t1 = t0 + DUR_SESSAO * 60000;
         if (t0 < agora.getTime()) return true;
-        if (c.sessoes.some((s) => s.pacienteId !== pacienteId && sobrepoe(t0, t1, s.inicio.getTime(), s.inicio.getTime() + DUR_SESSAO * 60000))) return false;
+        if (c.sessoes.some((s) => !(s.pacienteId === pacienteId && doIgnorado(s.inicio)) && sobrepoe(t0, t1, s.inicio.getTime(), s.inicio.getTime() + DUR_SESSAO * 60000))) return false;
         if (c.conversas.some((p) => sobrepoe(t0, t1, p.inicio.getTime(), p.fim.getTime()))) return false;
         return !c.google.some((p) => sobrepoe(t0, t1, p.inicio.getTime(), p.fim.getTime()) && !(p.evento && c.meus.has(p.evento)));
       });

@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { deLocal, local } from "./agenda";
+import { horariosDeVarios, valeEm } from "./horarios";
 
 export type StatusSessao = "agendada" | "realizada" | "falta" | "cancelada";
 export type Sessao = {
@@ -17,37 +18,48 @@ export type Sessao = {
   modalidade?: "online" | "presencial" | null;
 };
 
-// Cria as sessões "agendadas" do mês a partir do horário fixo de cada paciente ativo.
+// Cria as sessões "agendadas" do mês a partir dos horários fixos de cada paciente ativo
+// (cada horário vale no próprio período: de `desde` até `ate`, dentro do acompanhamento).
 // Não recria o que já existe (nem o que foi cancelado), pula os bloqueios da agenda
 // e tira do futuro as sessões geradas de um horário fixo que mudou ou acabou.
 export async function gerarSessoesDoMes(sb: SupabaseClient, ano: number, mes: number) {
   const ini = deLocal(ano, mes, 1);
   const fim = deLocal(ano, mes + 1, 1);
   const agora = Date.now();
-  const [{ data: pacs }, { data: blq }, { data: futuras }, { data: doMes }] = await Promise.all([
-    sb.from("pacientes").select("id, status, fixo_dia, fixo_hora, valor_centavos, desde, fim, retomado_em"),
+  const [{ data: pacs }, porPac, { data: blq }, { data: futuras }, { data: doMes }] = await Promise.all([
+    sb.from("pacientes").select("id, status, valor_centavos, desde, fim, retomado_em"),
+    horariosDeVarios(sb, undefined, true).catch(() => null),
     sb.from("bloqueios").select("inicio, fim").lt("inicio", fim.toISOString()).gt("fim", ini.toISOString()),
     sb.from("sessoes").select("id, paciente_id, inicio, remarcada_de").eq("origem", "fixo").eq("status", "agendada").gt("inicio", new Date(agora).toISOString()),
     sb.from("sessoes").select("paciente_id, inicio, remarcada_de").gte("inicio", new Date(ini.getTime() - 4 * 86400000).toISOString()).lt("inicio", new Date(fim.getTime() + 4 * 86400000).toISOString()),
   ]);
-  if (!pacs) return;
+  // Sem conseguir ler os horários (ou os pacientes), não mexe em nada: nunca apaga sessões por engano.
+  if (!pacs || !porPac || !futuras || !doMes) return;
 
   const porId = new Map(pacs.map((p) => [p.id as string, p]));
-  // Dia (aaaa-mm-dd) de Brasília de um instante.
+  // Dia (aaaa-mm-dd) e hora (hh:mm) de Brasília de um instante.
   const dia = (d: Date) => { const l = local(d); return `${l.ano}-${String(l.mes + 1).padStart(2, "0")}-${String(l.dia).padStart(2, "0")}`; };
-  const gera = (p: { status: string; fim: string | null; fixo_dia: number | null; fixo_hora: string | null }) => p.fixo_dia != null && !!p.fixo_hora && (p.status === "ativo" || !!p.fim);
+  const hora = (d: Date) => { const l = local(d); return `${String(l.h).padStart(2, "0")}:${String(l.min).padStart(2, "0")}`; };
+  const gera = (p: { status: string; fim: string | null }) => p.status === "ativo" || !!p.fim;
+  const comecoDe = (p: { desde: unknown; retomado_em: unknown }) => [p.desde as string, (p.retomado_em as string) || ""].sort().pop()!;
+  // Horário do paciente que vale nesse instante (mesmo dia da semana e hora, dentro da vigência).
+  const horarioEm = (pid: string, d: Date, exceto?: string) => {
+    const l = local(d);
+    const hm = hora(d);
+    const di = dia(d);
+    return (porPac.get(pid) ?? []).find((h) => h.id !== exceto && h.dia === l.semana && h.hora === hm && valeEm(h, di));
+  };
+
   const sair = (futuras ?? []).filter((s) => {
     const p = porId.get(s.paciente_id as string);
     if (!p) return true;
     const d = new Date(s.inicio as string);
     // Antes do período atual (ex.: sessões até o encerramento, antes de uma retomada): ficam como estão.
-    if (dia(d) < [p.desde as string, (p.retomado_em as string) || ""].sort().pop()!) return false;
+    if (dia(d) < comecoDe(p)) return false;
     if (!gera(p)) return true;
     if (p.fim && dia(d) > p.fim) return true;
     if (s.remarcada_de) return false; // remarcada à mão: fica onde foi colocada
-    const l = local(d);
-    const hm = `${String(l.h).padStart(2, "0")}:${String(l.min).padStart(2, "0")}`;
-    return l.semana !== p.fixo_dia || hm !== String(p.fixo_hora).slice(0, 5);
+    return !horarioEm(p.id as string, d);
   });
   if (sair.length) {
     // Sessão já paga não some: vira cancelada com o pagamento guardado (crédito),
@@ -63,24 +75,33 @@ export async function gerarSessoesDoMes(sb: SupabaseClient, ano: number, mes: nu
   const novas: { paciente_id: string; inicio: string; valor_centavos: number | null; origem: "fixo" }[] = [];
   for (const p of pacs) {
     if (!gera(p)) continue;
-    const [h, m] = String(p.fixo_hora).split(":").map(Number);
-    // Começa no início do acompanhamento (ou na retomada) e para no fim.
-    const comeco = [p.desde as string, (p.retomado_em as string) || ""].sort().pop()!;
-    for (let d = 1; d <= 31; d++) {
-      const dt = deLocal(ano, mes, d);
-      if (local(dt).mes !== ((mes % 12) + 12) % 12) break;
-      if (local(dt).semana !== p.fixo_dia) continue;
-      const inicio = deLocal(ano, mes, d, h, m);
-      const diaIso = dia(inicio);
-      if (diaIso < comeco || (p.fim && diaIso > (p.fim as string))) continue;
-      const t = inicio.getTime();
-      // O horário original de uma sessão remarcada não volta.
-      if ((doMes ?? []).some((x) => x.paciente_id === p.id && x.remarcada_de && new Date(x.remarcada_de as string).getTime() === t)) continue;
-      // No passado, não cria se já houver sessão do paciente na mesma semana
-      // (o horário fixo pode ter mudado depois).
-      if (t < agora && (doMes ?? []).some((x) => x.paciente_id === p.id && Math.abs(new Date(x.inicio as string).getTime() - t) < 3.5 * 86400000)) continue;
-      if ((blq ?? []).some((b) => t >= new Date(b.inicio as string).getTime() && t < new Date(b.fim as string).getTime())) continue;
-      novas.push({ paciente_id: p.id as string, inicio: inicio.toISOString(), valor_centavos: p.valor_centavos as number | null, origem: "fixo" });
+    const pid = p.id as string;
+    for (const hf of porPac.get(pid) ?? []) {
+      const [h, m] = hf.hora.split(":").map(Number);
+      // Começa no início do acompanhamento (ou na retomada) e no início do horário; para no fim dos dois.
+      const comeco = [comecoDe(p), hf.desde].sort().pop()!;
+      const ultimo = [p.fim as string | null, hf.ate].filter((x): x is string => !!x).sort()[0] ?? null;
+      for (let d = 1; d <= 31; d++) {
+        const dt = deLocal(ano, mes, d);
+        if (local(dt).mes !== ((mes % 12) + 12) % 12) break;
+        if (local(dt).semana !== hf.dia) continue;
+        const inicio = deLocal(ano, mes, d, h, m);
+        const diaIso = dia(inicio);
+        if (diaIso < comeco || (ultimo && diaIso > ultimo)) continue;
+        const t = inicio.getTime();
+        // O horário original de uma sessão remarcada não volta.
+        if ((doMes ?? []).some((x) => x.paciente_id === pid && x.remarcada_de && new Date(x.remarcada_de as string).getTime() === t)) continue;
+        // No passado, não cria se já houver sessão do paciente na mesma semana que não seja
+        // de outro horário fixo dele (o horário pode ter mudado depois).
+        if (t < agora && (doMes ?? []).some((x) => {
+          if (x.paciente_id !== pid) return false;
+          const xd = new Date(x.inicio as string);
+          if (Math.abs(xd.getTime() - t) >= 3.5 * 86400000) return false;
+          return !horarioEm(pid, xd, hf.id);
+        })) continue;
+        if ((blq ?? []).some((b) => t >= new Date(b.inicio as string).getTime() && t < new Date(b.fim as string).getTime())) continue;
+        novas.push({ paciente_id: pid, inicio: inicio.toISOString(), valor_centavos: p.valor_centavos as number | null, origem: "fixo" });
+      }
     }
   }
   if (novas.length) await sb.from("sessoes").upsert(novas, { onConflict: "paciente_id,inicio", ignoreDuplicates: true });

@@ -78,6 +78,17 @@ export const TAREFAS: Tarefa[] = [
     ],
   },
   {
+    id: "horarios-fixos", titulo: "Mudar os horários fixos", resumo: "Até 5 horários por semana, cada um a partir de uma data.", busca: "horario fixo semanal duas sessoes por semana terça sexta mudar adicionar remover",
+    passos: [
+      "Abra a ficha do paciente, na aba Dados, e desça até “Horários fixos”.",
+      "Para mais uma sessão por semana, toque em “+ Adicionar horário”, escolha o dia, a hora e a partir de quando vale. As sessões desse horário começam nessa data, e as do horário que já existia continuam.",
+      "Para trocar um horário (ex.: terça vira quarta), use “Mudar horário” nele: o atual vale até a véspera e o novo começa na data escolhida, tudo de uma vez.",
+      "Para tirar um horário, use “Remover” e escolha a partir de quando. As sessões futuras dele saem; as já pagas viram crédito.",
+      "O painel só aceita dia e hora livres nas próximas semanas, sem bater com outro paciente nem com outro horário da mesma pessoa. O valor é o mesmo em todas as sessões.",
+    ],
+    dica: "Cada horário aparece na sua agenda do Google como uma série semanal própria, com a mesma sala do Meet.",
+  },
+  {
     id: "acesso", titulo: "Dar acesso à área da paciente", resumo: "Criar acesso, enviar senha provisória e reenviar.", busca: "senha login area paciente esqueci",
     passos: [
       "Abra a ficha da pessoa e vá em “Sala e acesso”.",

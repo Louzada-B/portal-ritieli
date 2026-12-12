@@ -53,3 +53,17 @@ export const iniciais = (n: string) => (n || "").split(/\s+/).filter(Boolean).sl
 
 export const DIAS_PLURAL = ["Domingos", "Segundas", "Terças", "Quartas", "Quintas", "Sextas", "Sábados"];
 export const fixoTexto = (dia?: number | null, hora?: string | null) => (dia == null || !hora ? "A definir" : `${DIAS_PLURAL[dia]}, ${hora.slice(0, 5)}`);
+
+// Vários horários fixos num texto só: "Terças e sextas, 18:00" (mesma hora) ou "Terças, 09:00 · Sextas, 18:00".
+export function horariosTexto(hs: { dia: number; hora: string }[]): string {
+  if (!hs.length) return "A definir";
+  const ord = [...hs].sort((a, b) => ((a.dia + 6) % 7) - ((b.dia + 6) % 7) || a.hora.localeCompare(b.hora));
+  const horas = new Set(ord.map((h) => h.hora.slice(0, 5)));
+  const dias = [...new Set(ord.map((h) => h.dia))];
+  if (horas.size === 1 && dias.length === ord.length) {
+    const nomes = dias.map((d, i) => (i === 0 ? DIAS_PLURAL[d] : DIAS_PLURAL[d].toLowerCase()));
+    const lista = nomes.length < 2 ? nomes[0] : `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}`;
+    return `${lista}, ${[...horas][0]}`;
+  }
+  return ord.map((h) => fixoTexto(h.dia, h.hora)).join(" · ");
+}

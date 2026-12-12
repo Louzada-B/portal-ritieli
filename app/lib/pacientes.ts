@@ -16,10 +16,10 @@ export type Paciente = {
   emergencia_cripto: string | null;
   valor_centavos: number | null;
   tipo_valor: "normal" | "social";
-  fixo_dia: number | null;
-  fixo_hora: string | null;
+  fixo_dia?: number | null; // obsoleto (027): horários em horarios_fixos
+  fixo_hora?: string | null; // obsoleto (027)
   meet_link: string | null;
-  google_evento_id: string | null;
+  google_evento_id?: string | null; // obsoleto (027): séries em horarios_fixos
   series_antigas?: string[] | null; // séries semanais anteriores no Google
   status: "ativo" | "encerrado";
   desde: string;

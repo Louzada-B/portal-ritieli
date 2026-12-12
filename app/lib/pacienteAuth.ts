@@ -146,14 +146,12 @@ export type PacienteArea = {
   cidade: string | null;
   meet_link: string | null;
   valor_centavos: number | null;
-  fixo_dia: number | null;
-  fixo_hora: string | null;
   cpf_final: string | null;
   nascimento_cripto: string | null;
   emergencia_cripto: string | null;
 };
 
-const COLUNAS = "id, nome, tipo, status, email, whatsapp, cidade, meet_link, valor_centavos, fixo_dia, fixo_hora, cpf_final, nascimento_cripto, emergencia_cripto";
+const COLUNAS = "id, nome, tipo, status, email, whatsapp, cidade, meet_link, valor_centavos, cpf_final, nascimento_cripto, emergencia_cripto";
 
 // Só pacientes em acompanhamento: ao encerrar, o acesso deixa de funcionar.
 export async function pacientesDoAcesso(sb: SupabaseClient, a: { paciente_id: string | null; responsavel_id: string | null }): Promise<PacienteArea[]> {

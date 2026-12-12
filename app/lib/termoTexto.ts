@@ -13,7 +13,11 @@ export type ConteudoTermo = {
   data: string;
   // Endereço do consultório no dia em que o termo foi gerado (termos antigos não têm: usam o anterior).
   endereco?: string;
+  // Versão do texto do termo no dia em que foi gerado (sem número = 1). 2: sem a frase sobre o recibo.
+  versao?: number;
 };
+
+export const VERSAO_TERMO = 2;
 
 // Endereço dos termos gerados antes de o endereço passar a ser guardado no próprio termo.
 export const ENDERECO_TERMO_ANTIGO = "na R. Santa Flora, 1166, no bairro Nonoai, em Porto Alegre";

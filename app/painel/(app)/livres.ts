@@ -23,12 +23,13 @@ export async function listarLivres(sessaoId?: string): Promise<R<DiaLivre[]>> {
   }
 }
 
-// Dias da semana e horários livres para o horário fixo semanal (sem contar a série do próprio paciente).
-export async function listarLivresFixo(pacienteId?: string): Promise<R<OpcaoFixa[]>> {
+// Dias da semana e horários livres para um horário fixo semanal (sem contar as séries do próprio paciente;
+// com `ignorarHorarioId`, é a troca desse horário e as sessões dele não contam como ocupadas).
+export async function listarLivresFixo(pacienteId?: string, ignorarHorarioId?: string): Promise<R<OpcaoFixa[]>> {
   if (!(await ehAdmin())) return NEGADO;
   const sb = await supabaseServidor();
   try {
-    return { ok: await livresParaFixo(sb, pacienteId) };
+    return { ok: await livresParaFixo(sb, pacienteId, ignorarHorarioId) };
   } catch (e) {
     return { erro: e instanceof Error ? e.message : "Não deu para carregar os horários." };
   }

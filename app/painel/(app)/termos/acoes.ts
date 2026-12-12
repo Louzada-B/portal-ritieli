@@ -7,6 +7,7 @@ import { centavosDe, cpfFormatado, primeiroNome, reais } from "../../../lib/form
 import { responsaveisDe, contatoPrincipal, type Paciente } from "../../../lib/pacientes";
 import { local, MESES } from "../../../lib/agenda";
 import { enderecoFrase } from "../../../conteudo";
+import { VERSAO_TERMO } from "../../../lib/termoTexto";
 import type { ConteudoTermo } from "../../../lib/termoTexto";
 import { siteUrl } from "../../../site";
 
@@ -34,6 +35,7 @@ async function montarConteudo(p: Paciente, combinados: { valorCentavos: number |
     faltas: combinados.faltas.trim(),
     data: dataExtenso(),
     endereco: p.tipo === "crianca" ? enderecoFrase : undefined,
+    versao: VERSAO_TERMO,
   };
   return { conteudo, resps };
 }

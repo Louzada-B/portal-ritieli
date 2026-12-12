@@ -1,4 +1,5 @@
 import { supabaseServidor } from "../../../lib/supabase/servidor";
+import { horariosDeVarios, atuais } from "../../../lib/horarios";
 import { responsaveisDe, guardaProntuario, type Paciente, type Termo } from "../../../lib/pacientes";
 import { type Pedido } from "../../../lib/dados";
 import { TopoCelular } from "../../componentes/Navegacao";
@@ -16,10 +17,11 @@ export default async function PaginaPacientes({ searchParams }: { searchParams: 
   const sb = await supabaseServidor();
   const { data } = await sb
     .from("pacientes")
-    .select("id, tipo, nome, idade, whatsapp, email, cpf_final, valor_centavos, tipo_valor, fixo_dia, fixo_hora, meet_link, google_evento_id, status, desde, fim, ficha_em, criado_em, pedido_id, cidade, escola, cpf_cripto, nascimento_cripto, emergencia_cripto, lembretes_email, origem, clinica, observacao")
+    .select("id, tipo, nome, idade, whatsapp, email, cpf_final, valor_centavos, tipo_valor, meet_link, status, desde, fim, ficha_em, criado_em, pedido_id, cidade, escola, cpf_cripto, nascimento_cripto, emergencia_cripto, lembretes_email, origem, clinica, observacao")
     .order("nome");
   const todos = (data ?? []) as Paciente[];
-  const cads = await cadastrosDe(sb, todos);
+  const [cads, porHorarios] = await Promise.all([cadastrosDe(sb, todos), horariosDeVarios(sb)]);
+  const hojeIso = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
   const sel = q.id ? todos.find((p) => p.id === q.id) : undefined;
 
   // Com a ficha aberta, garante as sessões do horário fixo dos próximos meses (para contar as próximas).
@@ -103,8 +105,8 @@ export default async function PaginaPacientes({ searchParams }: { searchParams: 
     temEmergencia: !!p.emergencia_cripto,
     valor: p.valor_centavos,
     tipoValor: p.tipo_valor,
-    fixoDia: p.fixo_dia,
-    fixoHora: p.fixo_hora ? p.fixo_hora.slice(0, 5) : null,
+    // Horários que valem hoje ou vão valer (os que já terminaram ficam fora).
+    horarios: atuais(porHorarios.get(p.id) ?? [], hojeIso).map((h) => ({ id: h.id, dia: h.dia, hora: h.hora, desde: h.desde, ate: h.ate })),
     meet: p.meet_link,
     status: p.status,
     desde: p.desde,

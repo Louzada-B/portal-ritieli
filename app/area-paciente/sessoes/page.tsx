@@ -6,7 +6,8 @@ import { exigirAcesso, ROTA } from "../../lib/pacienteAuth";
 import { supabaseAdmin } from "../../lib/supabase/admin";
 import { sessoesDoPaciente, pedidosDoPaciente, modalidadeDe, respostasDosPedidos } from "../../lib/pacienteDados";
 import { fmtDiaLongo, fmtHora, local } from "../../lib/agenda";
-import { fixoTexto } from "../../lib/formato";
+import { horariosTexto } from "../../lib/formato";
+import { horariosDe, atuais } from "../../lib/horarios";
 import { linkWhatsApp } from "../../conteudo";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,14 @@ export default async function Sessoes({ searchParams }: { searchParams: Promise<
   const ctx = await exigirAcesso(q.p);
   const p = ctx.atual;
   const sb = supabaseAdmin();
-  const [sessoes, pedidos, respostas] = await Promise.all([sessoesDoPaciente(sb, p.id), pedidosDoPaciente(sb, p.id), respostasDosPedidos(sb, p.id)]);
+  const [sessoes, pedidos, respostas, todosHorarios] = await Promise.all([sessoesDoPaciente(sb, p.id), pedidosDoPaciente(sb, p.id), respostasDosPedidos(sb, p.id), horariosDe(sb, p.id)]);
+  // Horários que valem hoje (os que só começam depois aparecem com a data).
+  const hojeIso = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  const vigentes = atuais(todosHorarios, hojeIso);
+  const jaValem = vigentes.filter((h) => h.desde <= hojeIso);
+  const futuros = vigentes.filter((h) => h.desde > hojeIso);
+  const textoHorario = !vigentes.length ? "Horário a combinar com a Ritieli."
+    : `${jaValem.length ? `${jaValem.length > 1 ? "Horários combinados" : "Horário combinado"}: ${horariosTexto(jaValem)}.` : ""}${futuros.map((h) => ` A partir de ${h.desde.split("-").reverse().join("/")}: ${horariosTexto([h]).toLowerCase()}.`).join("")}`.trim();
   const agora = Date.now();
   const filtro = FILTROS.find((x) => x.id === q.f)?.id ?? "todas";
   const proximas = sessoes.filter((s) => s.status === "agendada" && new Date(s.inicio).getTime() >= agora - 3600000);
@@ -41,7 +49,7 @@ export default async function Sessoes({ searchParams }: { searchParams: Promise<
 
   return (
     <Casca ctx={ctx} aba="sessoes">
-      <div className="pag-h"><h1>Suas <em>sessões.</em></h1><p>{p.fixo_dia != null ? `Horário combinado: ${fixoTexto(p.fixo_dia, p.fixo_hora)}.` : "Horário a combinar com a Ritieli."}</p></div>
+      <div className="pag-h"><h1>Suas <em>sessões.</em></h1><p>{textoHorario}</p></div>
 
       <RespostasPedido pacienteId={p.id} itens={respostas} />
 

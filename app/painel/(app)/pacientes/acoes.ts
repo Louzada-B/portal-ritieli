@@ -9,6 +9,7 @@ import { criarEventoSemanal, apagarEvento, obterEvento, mudarFimSerie, acertarOc
 import { local, deLocal } from "../../../lib/agenda";
 import { siteUrl } from "../../../site";
 import { conflitoFixo } from "../../../lib/conflitos";
+import { horariosDe, atuais, MAX_HORARIOS, type Horario } from "../../../lib/horarios";
 import { serieDaSessao, guardarSerieAntiga } from "../../../lib/serie";
 
 export type Resultado = { erro?: string; ok?: string; id?: string; link?: string; para?: string; texto?: string; valor?: string; ref?: string };
@@ -62,9 +63,14 @@ export async function criarPaciente(d: DadosNovo): Promise<Resultado> {
   if ("erro" in per) return { erro: per.erro };
   const sb = await supabaseServidor();
   if (comum.fixoDia != null && comum.fixoHora) {
-    const c = await conflitoFixo(sb, { fixo_dia: comum.fixoDia, fixo_hora: comum.fixoHora, desde: per.desde, fim: per.fim });
+    const c = await conflitoFixo(sb, { dia: comum.fixoDia, hora: comum.fixoHora, desde: per.desde, ate: null, fimPaciente: per.fim });
     if (c) return { erro: c };
   }
+  // O primeiro horário fixo (outros entram depois, na ficha, em Horários).
+  const primeiroHorario = async (pacienteId: string) => {
+    if (comum.fixoDia == null || !comum.fixoHora) return;
+    await sb.from("horarios_fixos").insert({ paciente_id: pacienteId, dia: comum.fixoDia, hora: comum.fixoHora, desde: per.desde });
+  };
 
   const base = {
     desde: per.desde,
@@ -73,8 +79,6 @@ export async function criarPaciente(d: DadosNovo): Promise<Resultado> {
     nome: d.nome.trim(),
     valor_centavos: comum.valor,
     tipo_valor: d.tipoValor,
-    fixo_dia: comum.fixoDia,
-    fixo_hora: comum.fixoHora,
     pedido_id: d.pedidoId || null,
   };
 
@@ -90,6 +94,7 @@ export async function criarPaciente(d: DadosNovo): Promise<Resultado> {
       .select("id")
       .single();
     if (error) return { erro: "Não deu para salvar. Tente de novo." };
+    await primeiroHorario(data.id);
     revalidatePath("/painel/pacientes");
     return { ok: `Paciente salvo.${await salaInicial(sb, data.id)}`, id: data.id };
   }
@@ -105,6 +110,7 @@ export async function criarPaciente(d: DadosNovo): Promise<Resultado> {
 
   const { data: pac, error } = await sb.from("pacientes").insert({ ...base, idade }).select("id").single();
   if (error) return { erro: "Não deu para salvar. Tente de novo." };
+  await primeiroHorario(pac.id);
   const resp = await acharOuCriarResponsavel(sb, { nome: d.rNome, whatsapp: rWa, email: d.rEmail, cpf: rCpf });
   if (!resp) return { erro: "O paciente foi salvo, mas o responsável não. Adicione na ficha." , id: pac.id };
   await sb.from("paciente_responsaveis").insert({ paciente_id: pac.id, responsavel_id: resp.id, parentesco: d.rParentesco.trim() || null, financeiro: true, legal: true, ordem: 1 });
@@ -136,9 +142,10 @@ async function acharOuCriarResponsavel(sb: Awaited<ReturnType<typeof supabaseSer
   return { id: novo.id as string, existente: false };
 }
 
-export async function atualizarPaciente(id: string, d: { nome: string; idade: string; whatsapp: string; email: string; valor: string; tipoValor: "normal" | "social"; fixoDia: string; fixoHora: string; desde: string; fim: string; lembretes: boolean }): Promise<Resultado> {
+// Dados do cadastro e período do acompanhamento. Os horários fixos mudam em Horários (adicionarHorario e afins).
+export async function atualizarPaciente(id: string, d: { nome: string; idade: string; whatsapp: string; email: string; valor: string; tipoValor: "normal" | "social"; desde: string; fim: string; lembretes: boolean }): Promise<Resultado> {
   if (d.nome.trim().length < 2) return { erro: "Escreva o nome." };
-  const comum = validarComum(d);
+  const comum = validarComum({ valor: d.valor, fixoDia: "", fixoHora: "" });
   if ("erro" in comum) return { erro: comum.erro };
   const per = validarPeriodo(d);
   if ("erro" in per) return { erro: per.erro };
@@ -150,10 +157,15 @@ export async function atualizarPaciente(id: string, d: { nome: string; idade: st
   const { data: atual } = await sb.from("pacientes").select("*").eq("id", id).single<Paciente>();
   if (!atual) return { erro: "Paciente não encontrado." };
   if (atual.origem === "clinica") return { erro: "Use Editar dados da ficha da clínica." };
-  const mudouAgenda = atual.fixo_dia !== comum.fixoDia || (atual.fixo_hora || "").slice(0, 5) !== (comum.fixoHora || "") || atual.desde !== per.desde || (atual.fim || null) !== per.fim;
-  if (atual.status === "ativo" && mudouAgenda && comum.fixoDia != null && comum.fixoHora) {
-    const c = await conflitoFixo(sb, { id, fixo_dia: comum.fixoDia, fixo_hora: comum.fixoHora, desde: per.desde, fim: per.fim, antigo: { dia: atual.fixo_dia, hora: atual.fixo_hora } });
-    if (c) return { erro: c };
+  const hs = atuais(await horariosDe(sb, id), hojeISO());
+  const mudouPeriodo = atual.desde !== per.desde || (atual.fim || null) !== per.fim;
+  if (atual.status === "ativo" && mudouPeriodo) {
+    // Cada horário fixo precisa continuar livre no período novo.
+    for (const h of hs) {
+      const desdeH = h.desde === atual.desde ? per.desde : [h.desde, per.desde].sort().pop()!;
+      const c = await conflitoFixo(sb, { pacienteId: id, dia: h.dia, hora: h.hora, desde: desdeH, ate: h.ate, fimPaciente: per.fim, ignorar: { id: h.id, dia: h.dia, hora: h.hora } });
+      if (c) return { erro: c };
+    }
   }
   const { data: novo, error } = await sb
     .from("pacientes")
@@ -164,8 +176,6 @@ export async function atualizarPaciente(id: string, d: { nome: string; idade: st
       email: d.email.trim().toLowerCase() || null,
       valor_centavos: comum.valor,
       tipo_valor: d.tipoValor,
-      fixo_dia: comum.fixoDia,
-      fixo_hora: comum.fixoHora,
       desde: per.desde,
       fim: per.fim,
       lembretes_email: d.lembretes,
@@ -175,26 +185,35 @@ export async function atualizarPaciente(id: string, d: { nome: string; idade: st
     .select("*")
     .single<Paciente>();
   if (error || !novo) return { erro: "Não deu para salvar. Tente de novo." };
+  // Horários que começaram junto com o acompanhamento acompanham a nova data de início.
+  if (atual.desde !== novo.desde) {
+    for (const h of hs) {
+      if (h.desde !== atual.desde || (h.ate && h.ate < novo.desde)) continue;
+      await sb.from("horarios_fixos").update({ desde: novo.desde }).eq("id", h.id);
+      h.desde = novo.desde;
+    }
+  }
   revalidatePath("/painel/pacientes");
   revalidatePath("/painel/sessoes");
 
-  // Nome novo: os eventos da agenda (série e avulsas que ainda vão acontecer) acompanham.
+  // Nome novo: os eventos da agenda (séries e avulsas que ainda vão acontecer) acompanham.
   if (atual.nome !== novo.nome) await renomearNaAgenda(sb, novo).catch(() => {});
 
-  // A sessão semanal na agenda acompanha o que mudou (e nasce, se ainda não existia).
-  if (!atual.google_evento_id) return { ok: `Salvo.${novo.status === "ativo" ? await salaInicial(sb, id) : ""}` };
-  const mudouFixo = atual.fixo_dia !== novo.fixo_dia || (atual.fixo_hora || "").slice(0, 5) !== (novo.fixo_hora || "").slice(0, 5) || atual.desde !== novo.desde;
+  // As sessões semanais na agenda acompanham o período (e nascem, se ainda não existiam).
+  if (!hs.some((h) => h.google_evento_id)) return { ok: `Salvo.${novo.status === "ativo" ? await salaInicial(sb, id) : ""}` };
   try {
-    if (mudouFixo) {
-      const r = await refazerSerie(sb, novo, false);
-      return { ok: r === "sem_serie" ? "Salvo. Sem horário fixo, a sessão semanal saiu da sua agenda a partir de hoje." : "Salvo. A sessão semanal da agenda mudou junto, com a mesma sala." };
+    if (atual.desde !== novo.desde) {
+      const sala = await salaDoPaciente(hs);
+      for (const h of hs) if (h.google_evento_id) await fecharSerie(sb, novo, h, somaDias(primeiroDia(novo, h), -1), true);
+      await garantirSeries(sb, novo, hs, sala);
+      return { ok: "Salvo. As sessões semanais da agenda mudaram junto, com a mesma sala." };
     }
     if ((atual.fim || null) !== (novo.fim || null)) {
-      await mudarFimSerie(atual.google_evento_id, novo.fim);
-      return { ok: novo.fim ? "Salvo. A sessão semanal da agenda agora termina no fim previsto." : "Salvo. A sessão semanal da agenda segue sem data de fim." };
+      for (const h of hs) if (h.google_evento_id) await mudarFimSerie(h.google_evento_id, fimDoHorario(novo, h));
+      return { ok: novo.fim ? "Salvo. As sessões semanais da agenda agora terminam no fim previsto." : "Salvo. As sessões semanais da agenda seguem sem data de fim." };
     }
   } catch {
-    return { ok: "Salvo, mas a agenda do Google não respondeu. Gere a sala de novo para a agenda acompanhar." };
+    return { ok: "Salvo, mas a agenda do Google não respondeu. Use Conferir agenda do Google na ficha." };
   }
   return { ok: "Salvo." };
 }
@@ -279,78 +298,249 @@ function primeiraOcorrencia(dia: number, hora: string, aPartir: string) {
   return null;
 }
 
-// Fecha a série antiga (mantém o passado na agenda) e cria a nova a partir da próxima sessão.
-// novaSala=false reaproveita a sala do Meet, então o link continua o mesmo.
-async function refazerSerie(sb: Awaited<ReturnType<typeof supabaseServidor>>, p: Paciente, novaSala: boolean, fimAntigo?: string | null): Promise<"ok" | "sem_serie"> {
-  const hoje = hojeISO();
-  const aPartir = [p.desde, p.retomado_em || "", hoje].sort().pop()!;
-  let conferencia: unknown = undefined;
-  if (p.google_evento_id) {
-    const velho = await obterEvento(p.google_evento_id).catch(() => null);
-    if (velho && !novaSala && velho.conferenceData?.conferenceId) {
-      const { createRequest: _c, ...resto } = velho.conferenceData;
-      conferencia = resto;
-    }
-    const inicioVelho = velho?.start?.dateTime ? isoLocal(new Date(velho.start.dateTime)) : hoje;
-    // A série antiga vai até o dia antes da nova começar (ou até o fim que já tinha, se for antes).
-    let corte = somaDias(aPartir, -1);
-    if (fimAntigo && fimAntigo < corte) corte = fimAntigo;
-    if (inicioVelho > corte) await apagarEvento(p.google_evento_id).catch(() => {});
-    else {
-      await mudarFimSerie(p.google_evento_id, corte).catch(() => {});
-      // A série antiga ainda tem as sessões do período anterior: guarda para poder cancelar ou mover.
-      await guardarSerieAntiga(sb, p, p.google_evento_id);
+type SB = Awaited<ReturnType<typeof supabaseServidor>>;
+const comecoDe = (p: Paciente) => [p.desde, p.retomado_em || ""].sort().pop()!;
+// Último dia de um horário: o fim dele ou o fim do acompanhamento, o que vier antes.
+const fimDoHorario = (p: Paciente, h: Pick<Horario, "ate">) => [h.ate, p.fim].filter((x): x is string => !!x).sort()[0] ?? null;
+// Primeiro dia em que a série de um horário precisa existir (sem voltar ao passado).
+const primeiroDia = (p: Paciente, h: Pick<Horario, "desde">) => [comecoDe(p), h.desde, hojeISO()].sort().pop()!;
+const semGoogle = (e: unknown) => e instanceof Error && e.message === "sem_google";
+
+// Sala do Meet que o paciente já usa (vem de qualquer série dele), para as séries novas usarem o mesmo link.
+async function salaDoPaciente(hs: Horario[]): Promise<unknown> {
+  for (const h of hs) {
+    if (!h.google_evento_id) continue;
+    let ev: { conferenceData?: { conferenceId?: string; createRequest?: unknown } } | null = null;
+    try { ev = await obterEvento(h.google_evento_id); } catch (e) { if (semGoogle(e)) throw e; }
+    if (ev?.conferenceData?.conferenceId) {
+      const { createRequest: _c, ...resto } = ev.conferenceData;
+      return resto;
     }
   }
-  const inicio = p.fixo_dia != null && p.fixo_hora ? primeiraOcorrencia(p.fixo_dia, p.fixo_hora.slice(0, 5), aPartir) : null;
-  if (!inicio || (p.fim && isoLocal(inicio) > p.fim)) {
-    await sb.from("pacientes").update({ google_evento_id: null, atualizado_em: new Date().toISOString() }).eq("id", p.id);
-    return "sem_serie";
+  return undefined;
+}
+
+// Fecha a série de um horário no dia `ultimo` (o passado fica na agenda; se ela nem começou, sai).
+// soltar=true: o horário vai ganhar uma série nova (a antiga fica guardada só para as sessões passadas).
+async function fecharSerie(sb: SB, p: Paciente, h: Horario, ultimo: string, soltar = false) {
+  if (!h.google_evento_id) return;
+  let ev: { start?: { dateTime?: string } } | null = null;
+  try { ev = await obterEvento(h.google_evento_id); } catch (e) { if (semGoogle(e)) throw e; }
+  const inicio = ev?.start?.dateTime ? isoLocal(new Date(ev.start.dateTime)) : null;
+  if (!inicio || inicio > ultimo) {
+    await apagarEvento(h.google_evento_id).catch(() => {});
+    await sb.from("horarios_fixos").update({ google_evento_id: null }).eq("id", h.id);
+    h.google_evento_id = null;
+    return;
   }
+  await mudarFimSerie(h.google_evento_id, ultimo);
+  // A série antiga ainda tem as sessões do período anterior: guarda para poder cancelar ou mover.
+  await guardarSerieAntiga(sb, p, h.google_evento_id);
+  if (soltar) {
+    await sb.from("horarios_fixos").update({ google_evento_id: null }).eq("id", h.id);
+    h.google_evento_id = null;
+  }
+}
+
+// Cria a série semanal de um horário a partir da próxima sessão dele.
+async function criarSerie(sb: SB, p: Paciente, h: Horario, conferencia: unknown): Promise<"ok" | "sem_serie"> {
+  const inicio = primeiraOcorrencia(h.dia, h.hora, primeiroDia(p, h));
+  const fim = fimDoHorario(p, h);
+  if (!inicio || (fim && isoLocal(inicio) > fim)) return "sem_serie";
   const ev = await criarEventoSemanal({
-    chave: `${p.id.replace(/-/g, "")}${Date.now()}`,
+    chave: `${h.id.replace(/-/g, "")}${Date.now()}`,
     titulo: `Sessão · ${p.nome}`,
     inicio,
     duracaoMin: DURACAO,
-    descricao: `Sessão semanal (${fixoTexto(p.fixo_dia, p.fixo_hora)}). Criada pelo painel.`,
-    ate: p.fim,
+    descricao: `Sessão semanal (${fixoTexto(h.dia, h.hora)}). Criada pelo painel.`,
+    ate: fim,
     conferencia,
   });
-  await sb.from("pacientes").update({ meet_link: ev.meet || p.meet_link, google_evento_id: ev.id, atualizado_em: new Date().toISOString() }).eq("id", p.id);
+  await sb.from("horarios_fixos").update({ google_evento_id: ev.id }).eq("id", h.id);
+  h.google_evento_id = ev.id;
+  if (ev.meet && ev.meet !== p.meet_link) {
+    await sb.from("pacientes").update({ meet_link: ev.meet, atualizado_em: new Date().toISOString() }).eq("id", p.id);
+    p.meet_link = ev.meet;
+  }
   return "ok";
+}
+
+// Cada horário que ainda vale ganha a série dele no Google, todas com a mesma sala do Meet
+// (a que o paciente já tem; sem nenhuma, a primeira série cria a sala e as outras usam a mesma).
+async function garantirSeries(sb: SB, p: Paciente, hs: Horario[], sala?: unknown): Promise<number> {
+  let conferencia = sala;
+  let criadas = 0;
+  for (const h of atuais(hs, hojeISO())) {
+    if (h.google_evento_id) continue;
+    if ((await criarSerie(sb, p, h, conferencia)) === "ok") {
+      criadas++;
+      if (!conferencia) conferencia = await salaDoPaciente([h]);
+    }
+  }
+  return criadas;
 }
 
 // Com horário fixo definido, a sessão semanal e a sala do Meet já nascem junto com o cadastro:
 // o horário fica reservado no site e o link já existe para o termo e as mensagens.
-async function salaInicial(sb: Awaited<ReturnType<typeof supabaseServidor>>, id: string): Promise<string> {
+async function salaInicial(sb: SB, id: string): Promise<string> {
   const { data: p } = await sb.from("pacientes").select("*").eq("id", id).single<Paciente>();
-  if (!p || p.fixo_dia == null || !p.fixo_hora || p.google_evento_id) return "";
+  if (!p) return "";
+  const hs = atuais(await horariosDe(sb, id), hojeISO());
+  if (!hs.length || hs.some((h) => h.google_evento_id)) return "";
   try {
-    const r = await refazerSerie(sb, p, true);
-    return r === "ok" ? " A sessão semanal e a sala do Meet já estão na sua agenda." : "";
+    return (await garantirSeries(sb, p, hs)) ? " A sessão semanal e a sala do Meet já estão na sua agenda." : "";
   } catch (e) {
-    if (e instanceof Error && e.message === "sem_google") return " Conecte o Google Agenda em Disponibilidade para criar a sala do Meet.";
+    if (semGoogle(e)) return " Conecte o Google Agenda em Disponibilidade para criar a sala do Meet.";
     return " A agenda do Google não respondeu: use Gerar link do Google Meet na ficha.";
   }
 }
 
-// Cria a sessão semanal na agenda, com uma sala nova do Meet.
+// Recria as sessões semanais na agenda com uma sala nova do Meet (todas as séries usam a nova).
 export async function gerarSala(id: string): Promise<Resultado> {
   const sb = await supabaseServidor();
   const { data: p } = await sb.from("pacientes").select("*").eq("id", id).single<Paciente>();
   if (!p) return { erro: "Paciente não encontrado." };
   if (p.origem === "clinica") return { erro: "Paciente de clínica parceira: a clínica cuida disso. Para usar aqui, passe para particular na ficha." };
-  if (p.fixo_dia == null || !p.fixo_hora) return { erro: "Defina o horário fixo antes de gerar a sala." };
+  const hs = atuais(await horariosDe(sb, id), hojeISO());
+  if (!hs.length) return { erro: "Defina um horário fixo (em Horários) antes de gerar a sala." };
   try {
-    const r = await refazerSerie(sb, p, true);
+    for (const h of hs) if (h.google_evento_id) await fecharSerie(sb, p, h, somaDias(primeiroDia(p, h), -1), true);
+    const n = await garantirSeries(sb, p, hs);
     revalidatePath("/painel/pacientes");
-    if (r === "sem_serie") return { erro: "Não há sessões entre o início e o fim do acompanhamento. Confira as datas." };
-    const { data: n } = await sb.from("pacientes").select("meet_link").eq("id", id).single();
-    return n?.meet_link ? { ok: "Sala criada. A sessão semanal já está na sua agenda." } : { erro: "O evento foi para a agenda, mas o Google não criou a sala do Meet." };
+    if (!n) return { erro: "Não há sessões entre o início e o fim do acompanhamento. Confira as datas." };
+    const { data: q } = await sb.from("pacientes").select("meet_link").eq("id", id).single();
+    return q?.meet_link ? { ok: "Sala criada. As sessões semanais já estão na sua agenda." } : { erro: "O evento foi para a agenda, mas o Google não criou a sala do Meet." };
   } catch (e) {
-    if (e instanceof Error && e.message === "sem_google") return { erro: "Conecte o Google Agenda em Disponibilidade para gerar a sala." };
+    if (semGoogle(e)) return { erro: "Conecte o Google Agenda em Disponibilidade para gerar a sala." };
     return { erro: "O Google Agenda não respondeu. Tente de novo." };
   }
+}
+
+// ——— Horários fixos (até 5 por paciente, cada um com a data a partir da qual vale) ———
+
+const DIA_OK = (d: string) => /^[0-6]$/.test(d);
+
+async function pacienteParaHorario(sb: SB, id: string): Promise<{ p?: Paciente; erro?: string }> {
+  const { data: p } = await sb.from("pacientes").select("*").eq("id", id).single<Paciente>();
+  if (!p) return { erro: "Paciente não encontrado." };
+  if (p.origem === "clinica") return { erro: "Paciente de clínica parceira não tem horário fixo aqui." };
+  if (p.status !== "ativo") return { erro: "O acompanhamento está encerrado. Reative para mudar os horários." };
+  return { p };
+}
+
+function validarNovoHorario(p: Paciente, d: { dia: string; hora: string; desde: string }) {
+  if (!DIA_OK(d.dia)) return "Escolha o dia da semana.";
+  if (!HORA.test(d.hora)) return "Escolha o horário.";
+  if (!DATA.test(d.desde)) return "Escolha a partir de quando vale.";
+  if (d.desde < hojeISO()) return "A data precisa ser hoje ou depois.";
+  if (d.desde < comecoDe(p)) return "A data precisa ser depois do início do acompanhamento.";
+  if (p.fim && d.desde > p.fim) return "A data passa do fim previsto do acompanhamento.";
+  return null;
+}
+
+const avisoGoogle = (e: unknown) => (semGoogle(e) ? " Conecte o Google Agenda em Disponibilidade para a agenda acompanhar." : " A agenda do Google não respondeu: use Conferir agenda do Google na ficha.");
+const dataBR = (iso: string) => iso.split("-").reverse().join("/");
+
+export async function adicionarHorario(pacienteId: string, d: { dia: string; hora: string; desde: string }): Promise<Resultado> {
+  const sb = await supabaseServidor();
+  const { p, erro } = await pacienteParaHorario(sb, pacienteId);
+  if (!p) return { erro };
+  const inv = validarNovoHorario(p, d);
+  if (inv) return { erro: inv };
+  const hs = await horariosDe(sb, pacienteId);
+  if (atuais(hs, hojeISO()).length >= MAX_HORARIOS) return { erro: `Já são ${MAX_HORARIOS} horários fixos, o máximo. Remova um antes.` };
+  const dia = Number(d.dia);
+  const c = await conflitoFixo(sb, { pacienteId, dia, hora: d.hora, desde: d.desde, ate: null, fimPaciente: p.fim });
+  if (c) return { erro: c };
+  const { data: novo, error } = await sb.from("horarios_fixos").insert({ paciente_id: pacienteId, dia, hora: d.hora, desde: d.desde }).select("id").single();
+  if (error || !novo) return { erro: "Não deu para salvar. Tente de novo." };
+  revalidatePath("/painel/pacientes");
+  revalidatePath("/painel/sessoes");
+  const ok = `Horário adicionado: ${fixoTexto(dia, d.hora)}, a partir de ${dataBR(d.desde)}.`;
+  try {
+    const todos = await horariosDe(sb, pacienteId);
+    await garantirSeries(sb, p, todos, await salaDoPaciente(todos));
+    return { ok };
+  } catch (e) {
+    return { ok: ok + avisoGoogle(e) };
+  }
+}
+
+// Troca um horário a partir de uma data: o antigo vale até a véspera e o novo começa nela.
+// Se o antigo ainda nem começou, ele só muda de dia e hora.
+export async function mudarHorario(horarioId: string, d: { dia: string; hora: string; desde: string }): Promise<Resultado> {
+  const sb = await supabaseServidor();
+  const { data: linha } = await sb.from("horarios_fixos").select("paciente_id").eq("id", horarioId).maybeSingle();
+  if (!linha) return { erro: "Horário não encontrado." };
+  const pacienteId = linha.paciente_id as string;
+  const { p, erro } = await pacienteParaHorario(sb, pacienteId);
+  if (!p) return { erro };
+  const inv = validarNovoHorario(p, d);
+  if (inv) return { erro: inv };
+  const hs = await horariosDe(sb, pacienteId);
+  const h = hs.find((x) => x.id === horarioId)!;
+  const dia = Number(d.dia);
+  if (h.dia === dia && h.hora === d.hora) return { erro: "É o mesmo dia e horário de agora." };
+  if (h.ate && d.desde > h.ate) return { erro: `Este horário termina em ${dataBR(h.ate)}, antes dessa data.` };
+  const c = await conflitoFixo(sb, { pacienteId, dia, hora: d.hora, desde: d.desde, ate: h.ate, fimPaciente: p.fim, ignorar: { id: h.id, dia: h.dia, hora: h.hora } });
+  if (c) return { erro: c };
+  let sala: unknown;
+  let falhaGoogle: unknown = null;
+  try { sala = await salaDoPaciente(hs); } catch (e) { falhaGoogle = e; }
+  if (h.desde >= d.desde) {
+    const { error } = await sb.from("horarios_fixos").update({ dia, hora: d.hora, desde: d.desde }).eq("id", h.id);
+    if (error) return { erro: "Não deu para salvar. Tente de novo." };
+    if (!falhaGoogle && h.google_evento_id) { await apagarEvento(h.google_evento_id).catch(() => {}); await sb.from("horarios_fixos").update({ google_evento_id: null }).eq("id", h.id); }
+  } else {
+    const vespera = somaDias(d.desde, -1);
+    const { error } = await sb.from("horarios_fixos").update({ ate: vespera }).eq("id", h.id);
+    if (error) return { erro: "Não deu para salvar. Tente de novo." };
+    const { error: e2 } = await sb.from("horarios_fixos").insert({ paciente_id: pacienteId, dia, hora: d.hora, desde: d.desde, ate: h.ate });
+    if (e2) {
+      await sb.from("horarios_fixos").update({ ate: h.ate }).eq("id", h.id);
+      return { erro: "Não deu para salvar. Tente de novo." };
+    }
+    if (!falhaGoogle) { try { await fecharSerie(sb, p, { ...h, ate: vespera }, vespera); } catch (e) { falhaGoogle = e; } }
+  }
+  revalidatePath("/painel/pacientes");
+  revalidatePath("/painel/sessoes");
+  const ok = `Horário mudado para ${fixoTexto(dia, d.hora)} a partir de ${dataBR(d.desde)}. As sessões futuras do horário antigo saíram (as já pagas viram crédito).`;
+  if (falhaGoogle) return { ok: ok + avisoGoogle(falhaGoogle) };
+  try {
+    await garantirSeries(sb, p, await horariosDe(sb, pacienteId), sala);
+    return { ok };
+  } catch (e) {
+    return { ok: ok + avisoGoogle(e) };
+  }
+}
+
+// Tira um horário a partir de uma data (vale até a véspera). Se ainda nem começou, sai de vez.
+export async function removerHorario(horarioId: string, aPartir: string): Promise<Resultado> {
+  const sb = await supabaseServidor();
+  const { data: linha } = await sb.from("horarios_fixos").select("paciente_id").eq("id", horarioId).maybeSingle();
+  if (!linha) return { erro: "Horário não encontrado." };
+  const pacienteId = linha.paciente_id as string;
+  const { p, erro } = await pacienteParaHorario(sb, pacienteId);
+  if (!p) return { erro };
+  if (!DATA.test(aPartir)) return { erro: "Escolha a partir de quando o horário sai." };
+  if (aPartir < hojeISO()) return { erro: "A data precisa ser hoje ou depois." };
+  const h = (await horariosDe(sb, pacienteId)).find((x) => x.id === horarioId)!;
+  if (h.ate && h.ate < aPartir) return { erro: `Este horário já termina em ${dataBR(h.ate)}.` };
+  let falha: unknown = null;
+  if (h.desde >= aPartir) {
+    if (h.google_evento_id) await apagarEvento(h.google_evento_id).catch((e) => { falha = e; });
+    const { error } = await sb.from("horarios_fixos").delete().eq("id", h.id);
+    if (error) return { erro: "Não deu para salvar. Tente de novo." };
+  } else {
+    const vespera = somaDias(aPartir, -1);
+    const { error } = await sb.from("horarios_fixos").update({ ate: vespera }).eq("id", h.id);
+    if (error) return { erro: "Não deu para salvar. Tente de novo." };
+    try { await fecharSerie(sb, p, { ...h, ate: vespera }, vespera); } catch (e) { falha = e; }
+  }
+  revalidatePath("/painel/pacientes");
+  revalidatePath("/painel/sessoes");
+  const ok = `Horário de ${fixoTexto(h.dia, h.hora).toLowerCase()} removido a partir de ${dataBR(aPartir)}. As sessões futuras dele saíram (as já pagas viram crédito).`;
+  return { ok: falha ? ok + avisoGoogle(falha) : ok };
 }
 
 // Encerra na data da última sessão: a série da agenda para ali (o passado fica)
@@ -373,7 +563,13 @@ export async function encerrarPaciente(id: string, ultima: string): Promise<Resu
   if (livres.length) await sb.from("sessoes").delete().in("id", livres);
   for (const x of saem ?? []) if (x.google_evento_id) await apagarEvento(x.google_evento_id as string).catch(() => {});
   let aviso = pagas.length ? ` ${pagas.length === 1 ? "Uma sessão já paga" : `${pagas.length} sessões já pagas`} depois do fim ${pagas.length === 1 ? "virou crédito" : "viraram crédito"}: aparece na ficha, para combinar a devolução (ou usar, se ela voltar).` : "";
-  if (p.google_evento_id) await mudarFimSerie(p.google_evento_id, ultima).catch(() => { aviso += " A agenda do Google não respondeu: confira a sessão semanal por lá."; });
+  // As séries dos horários param na última sessão (as que nem começaram saem).
+  let falhou = false;
+  for (const h of await horariosDe(sb, id)) {
+    if (!h.google_evento_id || (h.ate && h.ate <= ultima)) continue;
+    await fecharSerie(sb, p, h, ultima).catch(() => { falhou = true; });
+  }
+  if (falhou) aviso += " A agenda do Google não respondeu: confira as sessões semanais por lá.";
   revalidatePath("/painel/pacientes");
   revalidatePath("/painel/sessoes");
   if (p.origem === "clinica") return { ok: "Acompanhamento encerrado. O prontuário fica guardado por 5 anos." };
@@ -398,13 +594,26 @@ export async function reativarPaciente(id: string, r: { retomada: string; fixoDi
     revalidatePath("/painel/pacientes");
     return { ok: "Acompanhamento reativado." };
   }
+  // Os horários de antes terminam no encerramento (os que nem tinham começado saem);
+  // o horário escolhido agora começa na retomada.
+  const antigos = await horariosDe(sb, id);
+  let sala: unknown;
+  try { sala = await salaDoPaciente(antigos); } catch { sala = undefined; }
+  for (const h of antigos) {
+    if (antes.fim && h.desde > antes.fim) {
+      if (h.google_evento_id) await apagarEvento(h.google_evento_id).catch(() => {});
+      await sb.from("horarios_fixos").delete().eq("id", h.id);
+    } else if (antes.fim && (!h.ate || h.ate > antes.fim)) {
+      await sb.from("horarios_fixos").update({ ate: antes.fim }).eq("id", h.id);
+    }
+  }
   if (comum.fixoDia != null && comum.fixoHora) {
-    const c = await conflitoFixo(sb, { id, fixo_dia: comum.fixoDia, fixo_hora: comum.fixoHora, desde: r.retomada, fim: null, antigo: { dia: antes.fixo_dia, hora: antes.fixo_hora } });
+    const c = await conflitoFixo(sb, { pacienteId: id, dia: comum.fixoDia, hora: comum.fixoHora, desde: r.retomada, ate: null, fimPaciente: null });
     if (c) return { erro: c };
   }
   const { data: p } = await sb
     .from("pacientes")
-    .update({ status: "ativo", fim: null, retomado_em: r.retomada, fixo_dia: comum.fixoDia, fixo_hora: comum.fixoHora, atualizado_em: new Date().toISOString() })
+    .update({ status: "ativo", fim: null, retomado_em: r.retomada, atualizado_em: new Date().toISOString() })
     .eq("id", id)
     .select("*")
     .single<Paciente>();
@@ -412,16 +621,13 @@ export async function reativarPaciente(id: string, r: { retomada: string; fixoDi
   revalidatePath("/painel/pacientes");
   revalidatePath("/painel/sessoes");
   const quando = `a partir de ${r.retomada.split("-").reverse().join("/")}`;
-  if (comum.fixoDia == null) {
-    if (antes.google_evento_id) await sb.from("pacientes").update({ google_evento_id: null }).eq("id", id);
-    return { ok: `Acompanhamento reativado ${quando}, ainda sem horário fixo. Defina o horário em Editar dados quando combinar.` };
-  }
+  if (comum.fixoDia == null || !comum.fixoHora) return { ok: `Acompanhamento reativado ${quando}, ainda sem horário fixo. Adicione em Horários quando combinar.` };
+  await sb.from("horarios_fixos").insert({ paciente_id: id, dia: comum.fixoDia, hora: comum.fixoHora, desde: r.retomada });
   try {
-    // A série antiga termina onde já terminava (no encerramento); a nova começa na retomada.
-    const r2 = await refazerSerie(sb, p, false, antes.fim);
-    return { ok: r2 === "ok" ? `Acompanhamento reativado ${quando}. A sessão semanal voltou para a agenda, com a mesma sala.` : `Acompanhamento reativado ${quando}.` };
+    const n = await garantirSeries(sb, p, await horariosDe(sb, id), sala);
+    return { ok: n ? `Acompanhamento reativado ${quando}. A sessão semanal voltou para a agenda, com a mesma sala.` : `Acompanhamento reativado ${quando}.` };
   } catch (e) {
-    if (e instanceof Error && e.message === "sem_google") return { ok: `Acompanhamento reativado ${quando}. Conecte o Google Agenda em Disponibilidade para a sessão semanal entrar na agenda.` };
+    if (semGoogle(e)) return { ok: `Acompanhamento reativado ${quando}. Conecte o Google Agenda em Disponibilidade para a sessão semanal entrar na agenda.` };
     return { ok: `Acompanhamento reativado ${quando}, mas a agenda do Google não respondeu. Use Conferir agenda do Google na ficha.` };
   }
 }
@@ -430,7 +636,7 @@ export async function reativarPaciente(id: string, r: { retomada: string; fixoDi
 // semanal da agenda e apaga ficha, termos, responsáveis só deste paciente e o cadastro.
 export async function excluirPaciente(id: string, confirmacao: string, prontuarioGuardado = false): Promise<Resultado> {
   const sb = await supabaseServidor();
-  const { data: p } = await sb.from("pacientes").select("id, nome, status, fim, google_evento_id, series_antigas").eq("id", id).single();
+  const { data: p } = await sb.from("pacientes").select("id, nome, status, fim, series_antigas").eq("id", id).single();
   if (!p) return { erro: "Paciente não encontrado." };
   if (confirmacao.trim().toLowerCase() !== p.nome.trim().toLowerCase()) return { erro: "Escreva o nome completo, igual ao cadastro, para confirmar." };
   const [{ count: nEvo }, { count: nSec }, { data: anexos }] = await Promise.all([
@@ -449,7 +655,7 @@ export async function excluirPaciente(id: string, confirmacao: string, prontuari
     const { data: anx } = await sb.from("exercicio_anexos").select("caminho").in("exercicio_id", exs.map((e) => e.id as string));
     if (anx?.length) await sb.storage.from("exercicios").remove(anx.map((a) => a.caminho as string));
   }
-  if (p.google_evento_id) await apagarEvento(p.google_evento_id).catch(() => {});
+  for (const h of await horariosDe(sb, id)) if (h.google_evento_id) await apagarEvento(h.google_evento_id).catch(() => {});
   for (const sid of (p.series_antigas as string[] | null) ?? []) await apagarEvento(sid).catch(() => {});
   const { data: avulsas } = await sb.from("sessoes").select("google_evento_id").eq("paciente_id", id).not("google_evento_id", "is", null);
   for (const x of avulsas ?? []) await apagarEvento(x.google_evento_id as string).catch(() => {});
@@ -472,7 +678,7 @@ export async function excluirPaciente(id: string, confirmacao: string, prontuari
 
 async function renomearNaAgenda(sb: Awaited<ReturnType<typeof supabaseServidor>>, p: Paciente) {
   const titulo = `Sessão · ${p.nome}`;
-  if (p.google_evento_id) await renomearEvento(p.google_evento_id, titulo).catch(() => {});
+  for (const h of atuais(await horariosDe(sb, p.id), hojeISO())) if (h.google_evento_id) await renomearEvento(h.google_evento_id, titulo).catch(() => {});
   const { data: avulsas } = await sb.from("sessoes").select("google_evento_id").eq("paciente_id", p.id).eq("origem", "manual").gte("inicio", new Date().toISOString()).not("google_evento_id", "is", null);
   for (const x of avulsas ?? []) await renomearEvento(x.google_evento_id as string, titulo).catch(() => {});
 }

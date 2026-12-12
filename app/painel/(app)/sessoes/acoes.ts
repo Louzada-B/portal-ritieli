@@ -7,7 +7,8 @@ import { moverOcorrencia, criarEventoUnico, moverEvento, apagarEvento, situacaoO
 import { responsaveisDe, contatoPrincipal, type Paciente } from "../../../lib/pacientes";
 import { deLocal, fmtQuando, local } from "../../../lib/agenda";
 import { conflitoEm, mesmoPeriodo, DUR_SESSAO } from "../../../lib/conflitos";
-import { serieDaSessao } from "../../../lib/serie";
+import { serieDaSessao, temSerie } from "../../../lib/serie";
+import { seriesDoPaciente } from "../../../lib/horarios";
 import { gerarSessoesDoMes, usarCreditos, type StatusSessao, type UsoCredito } from "../../../lib/sessoes";
 
 export type ResSessao = { erro?: string; ok?: string; semDesfazer?: boolean };
@@ -17,7 +18,9 @@ type Sb = Awaited<ReturnType<typeof supabaseServidor>>;
 
 // Evento próprio de uma sessão avulsa na agenda do Google (com a sala do paciente, se houver).
 async function eventoAvulso(sb: Sb, p: Paciente, inicio: Date): Promise<string | null> {
-  const sala = p.google_evento_id ? await salaDoEvento(p.google_evento_id) : undefined;
+  // A sala do Meet vem de uma das séries semanais do paciente (todas usam a mesma).
+  const serie = (await seriesDoPaciente(sb, p.id))[0];
+  const sala = serie ? await salaDoEvento(serie) : undefined;
   return criarEventoUnico({
     titulo: `Sessão · ${p.nome}`,
     inicio,
@@ -126,7 +129,7 @@ export async function mudarSessao(id: string, o: { status: StatusSessao; pago: b
   if ((cancelando || voltando) && inicio.getTime() > Date.now()) {
     const { data: p } = await sb.from("pacientes").select("*").eq("id", atual.paciente_id).single<Paciente>();
     try {
-      if (atual.origem === "fixo" && p && (p.google_evento_id || p.series_antigas?.length)) {
+      if (atual.origem === "fixo" && p && (await temSerie(sb, p))) {
         const original = new Date(atual.remarcada_de || atual.inicio);
         await situacaoOcorrencia(await serieDaSessao(sb, p, original), original, cancelando);
       } else if (atual.origem === "manual") {
@@ -209,7 +212,7 @@ export async function remarcarSessao(id: string, data: string, hora: string): Pr
 
   let aviso = "";
   try {
-    if (s.origem === "fixo" && (p.google_evento_id || p.series_antigas?.length)) await moverOcorrencia(await serieDaSessao(sb, p, original), original, novo, DUR_SESSAO);
+    if (s.origem === "fixo" && (await temSerie(sb, p))) await moverOcorrencia(await serieDaSessao(sb, p, original), original, novo, DUR_SESSAO);
     else if (s.origem === "manual" && s.google_evento_id) await moverEvento(s.google_evento_id, novo, DUR_SESSAO);
     else if (s.origem === "manual") {
       const ev = await eventoAvulso(sb, p, novo);

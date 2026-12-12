@@ -1,4 +1,5 @@
 import { supabaseServidor } from "../../../lib/supabase/servidor";
+import { horariosDeVarios, atuais } from "../../../lib/horarios";
 import { deLocal, local, MESES } from "../../../lib/agenda";
 import { gerarSessoesDoMes, type Sessao } from "../../../lib/sessoes";
 import { TopoCelular } from "../../componentes/Navegacao";
@@ -21,7 +22,7 @@ export default async function PaginaSessoes({ searchParams }: { searchParams: Pr
   const fim = deLocal(ano, mes + 1, 1);
   const [{ data: sess }, { data: pacs }, { data: semana }, { data: blq }] = await Promise.all([
     sb.from("sessoes").select("id, paciente_id, inicio, status, valor_centavos, pago_em, recibo_em, origem, remarcada_de, modalidade, pacientes(nome, tipo)").gte("inicio", ini.toISOString()).lt("inicio", fim.toISOString()).order("inicio", { ascending: false }),
-    sb.from("pacientes").select("id, nome, valor_centavos, fixo_hora").eq("status", "ativo").eq("origem", "particular").order("nome"),
+    sb.from("pacientes").select("id, nome, valor_centavos").eq("status", "ativo").eq("origem", "particular").order("nome"),
     sb.from("semana_padrao").select("dia_semana, ativo, inicio, fim, pausa_inicio, pausa_fim"),
     sb.from("bloqueios").select("inicio, fim").gte("fim", new Date().toISOString()),
   ]);
@@ -54,6 +55,13 @@ export default async function PaginaSessoes({ searchParams }: { searchParams: Pr
   const prox = mes === 11 ? `${ano + 1}-01` : `${ano}-${String(mes + 2).padStart(2, "0")}`;
   const rotulo = `${cap(MESES[mes])} de ${ano}`;
 
+  // Hora sugerida para uma sessão nova: a do primeiro horário fixo que ainda vale.
+  const hojeIso = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  const horaFixa = new Map<string, string>();
+  for (const [pid, hs] of await horariosDeVarios(sb, (pacs ?? []).map((p) => p.id as string))) {
+    const h = atuais(hs, hojeIso)[0];
+    if (h) horaFixa.set(pid, h.hora);
+  }
   return (
     <>
       <TopoCelular titulo="Sessões" sub={rotulo} pedidos={0} />
@@ -63,7 +71,7 @@ export default async function PaginaSessoes({ searchParams }: { searchParams: Pr
         rotulo={rotulo}
         ant={`/painel/sessoes?m=${ant}`}
         prox={`/painel/sessoes?m=${prox}`}
-        pacientes={(pacs ?? []).map((p) => ({ id: p.id as string, nome: p.nome as string, valor: p.valor_centavos as number | null, hora: p.fixo_hora ? String(p.fixo_hora).slice(0, 5) : null, credito: credito.get(p.id as string) || 0 }))}
+        pacientes={(pacs ?? []).map((p) => ({ id: p.id as string, nome: p.nome as string, valor: p.valor_centavos as number | null, hora: horaFixa.get(p.id as string) ?? null, credito: credito.get(p.id as string) || 0 }))}
         hoje={{ ano: hoje.ano, mes: hoje.mes, dia: hoje.dia }}
         mesAtual={{ ano, mes }}
         buscaInicial={(q.busca || "").slice(0, 60)}
