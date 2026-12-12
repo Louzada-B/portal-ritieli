@@ -974,7 +974,7 @@ export default function Pacientes({ lista, selId, detalhe, novo, pedido, filtroI
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState(filtroInicial);
   const [abrirNovo, setAbrirNovo] = useState(novo);
-  const FILTROS: [string, string][] = [["ativo", "Em acompanhamento"], ["particular", "Particulares"], ["clinica", "Clínica parceira"], ["cadastro", "Cadastro pendente"], ["crianca", "Crianças e adolescentes"], ["encerrado", "Encerrados"]];
+  const FILTROS: [string, string][] = [["ativo", "Em acompanhamento"], ["particular", "Particulares"], ["clinica", "Clínica parceira"], ["cadastro", "Cadastro pendente"], ["crianca", "Crianças"], ["encerrado", "Encerrados"]];
   const cli = (p: Item) => p.origem === "clinica";
   const passa = (p: Item, f: string) => {
     if (f === "encerrado") return p.status === "encerrado";
