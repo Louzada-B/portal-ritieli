@@ -167,3 +167,18 @@ export function resumir(rows: Pick<Sessao, "inicio" | "status" | "valor_centavos
     recibos: rows.filter((r) => r.pago_em && !r.recibo_em && r.status !== "cancelada").length,
   };
 }
+
+// Quando o valor do cadastro é definido ou muda, as sessões futuras ainda não pagas acompanham.
+// Só as que estavam sem valor ou com o valor antigo: um valor posto à mão numa sessão (desconto, por exemplo) fica.
+export async function valorNasFuturas(sb: SupabaseClient, pacienteId: string, antigo: number | null, novo: number | null): Promise<void> {
+  if (novo == null || antigo === novo) return;
+  let q = sb
+    .from("sessoes")
+    .update({ valor_centavos: novo, atualizado_em: new Date().toISOString() })
+    .eq("paciente_id", pacienteId)
+    .eq("status", "agendada")
+    .is("pago_em", null)
+    .gt("inicio", new Date().toISOString());
+  q = antigo == null ? q.is("valor_centavos", null) : q.or(`valor_centavos.is.null,valor_centavos.eq.${antigo}`);
+  await q;
+}

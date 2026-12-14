@@ -1,5 +1,6 @@
 "use server";
 
+import { valorNasFuturas } from "../../../lib/sessoes";
 import { revalidatePath } from "next/cache";
 import { supabaseServidor } from "../../../lib/supabase/servidor";
 import { cifrar, decifrarOuVazio, novoToken } from "../../../lib/cripto";
@@ -68,6 +69,7 @@ export async function criarTermo(pacienteId: string, d: { valor: string; tipoVal
   await Promise.all([
     sb.from("pacientes").update({ valor_centavos: valorCentavos, tipo_valor: d.tipoValor }).eq("id", p.id),
     sb.from("config_agenda").update({ politica_faltas: d.faltas.trim() }).eq("id", 1),
+    valorNasFuturas(sb, p.id, p.valor_centavos, valorCentavos),
   ]);
 
   const c = contatoPrincipal(p, resps);

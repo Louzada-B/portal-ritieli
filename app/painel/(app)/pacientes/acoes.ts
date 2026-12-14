@@ -9,6 +9,7 @@ import { criarEventoSemanal, apagarEvento, obterEvento, mudarFimSerie, acertarOc
 import { local, deLocal } from "../../../lib/agenda";
 import { siteUrl } from "../../../site";
 import { conflitoFixo } from "../../../lib/conflitos";
+import { valorNasFuturas } from "../../../lib/sessoes";
 import { horariosDe, atuais, MAX_HORARIOS, type Horario } from "../../../lib/horarios";
 import { serieDaSessao, guardarSerieAntiga } from "../../../lib/serie";
 
@@ -185,6 +186,8 @@ export async function atualizarPaciente(id: string, d: { nome: string; idade: st
     .select("*")
     .single<Paciente>();
   if (error || !novo) return { erro: "Não deu para salvar. Tente de novo." };
+  // Valor novo: as sessões futuras ainda não pagas acompanham.
+  await valorNasFuturas(sb, id, atual.valor_centavos, novo.valor_centavos);
   // Horários que começaram junto com o acompanhamento acompanham a nova data de início.
   if (atual.desde !== novo.desde) {
     for (const h of hs) {
